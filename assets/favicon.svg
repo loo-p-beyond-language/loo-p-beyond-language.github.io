@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <style>
+    path { fill: #a94229; }
+    @media (prefers-color-scheme: dark) { path { fill: #ffab86; } }
+  </style>
+  <defs>
+    <path id="ring" fill-rule="evenodd" d="M0 -14a9 14 0 1 1 0 28a9 14 0 1 1 0 -28Z M0 -11a6 11 0 1 1 0 22a6 11 0 1 1 0 -22Z"/>
+  </defs>
+  <use href="#ring" transform="translate(12.5 18) rotate(38)"/>
+  <use href="#ring" transform="translate(23.5 18) rotate(38)"/>
+</svg>

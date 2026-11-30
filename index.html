@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg">
+<title>Loo-P beyond Language: Scaling Looped Transformers with Structured Residuals</title>
+<meta name="description" content="Reusing a Transformer's middle blocks trades parameters for repeated computation. In three vision tasks the trade costs little or no training loss with 34.6–45% fewer parameters; in language it still costs loss.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Loo-P beyond Language: Scaling Looped Transformers with Structured Residuals">
+<meta property="og:description" content="Reusing a Transformer's middle blocks trades parameters for repeated computation. In three vision tasks the trade costs little or no training loss with 34.6–45% fewer parameters; in language it still costs loss.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- At deploy time: add og:url and an absolute og:image / twitter:image (assets/video/poster.jpg). -->
+<script>
+(function () {
+  var d = document.documentElement;
+  d.classList.add('js');
+  try {
+    var l = localStorage.getItem('loop-lang'), t = localStorage.getItem('loop-theme');
+    if (l === 'zh' || l === 'en') { d.setAttribute('data-lang', l); d.lang = l === 'zh' ? 'zh-Hans' : 'en'; }
+    if (t === 'dark' || t === 'light') d.setAttribute('data-theme', t);
+  } catch (e) {}
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap"></noscript>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="style.css?v=3e165b575c">
+<noscript><style>.controls, .readout, .topbar .tools, .js-only { display: none; }</style></noscript>
+<script defer src="assets/katex/katex.min.js"></script>
+<script defer src="main.js"></script>
+</head>
+<body id="top">
+
+<div class="topbar">
+  <a class="site" href="#top"><span class="loop-mark" aria-hidden="true"></span>Loo-P</a>
+  <div class="tools">
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="zh" aria-pressed="false">中文</button>
+    </div>
+    <button type="button" class="theme" id="theme">Dark</button>
+  </div>
+</div>
+
+<main>
+<header class="post col">
+  <h1>Loo-P beyond Language: Scaling Looped Transformers with Structured Residuals</h1>
+  <p class="standfirst" lang="en">Reusing a Transformer's middle blocks trades parameters for repeated computation. In three vision tasks the trade leaves training loss comparable or lower with 34.6–45% fewer parameters at matched compute. In language it still costs loss, and our recipe, Loo-P, recovers more than half of it.</p>
+  <p class="standfirst" lang="zh">让 Transformer 的中间几层反复使用，是拿重复计算换参数。在三个视觉任务上，同等算力下参数少 34.6–45%，训练损失持平或更低；在语言上这笔交易仍然要付出损失，我们的方案 Loo-P 追回了其中一半以上。</p>
+  <p class="byline authors"><span class="au">Yiran Xu<sup>1</sup></span> · <span class="au">Yawen Luo<sup>1,2,*</sup></span> · <span class="au">Hanwen Jiang<sup>1</sup></span> · <span class="au">Chongjian Ge<sup>1</sup></span> · <span class="au">Zefan Cai<sup>1,3,*</sup></span></p>
+  <p class="byline small"><sup>1</sup>Adobe Research · <sup>2</sup>Chinese University of Hong Kong · <sup>3</sup>University of Wisconsin–Madison<br>
+    <span lang="en"><sup>*</sup>Work done as an intern at Adobe Research</span><span lang="zh"><sup>*</sup>工作完成于 Adobe Research 实习期间</span></p>
+  <p class="byline"><span lang="en">November 2026</span><span lang="zh">2026 年 11 月</span><span class="js-only"> · <span id="read-time"></span></span> · <a href="https://arxiv.org/abs/2611.36567"><span lang="en">Read on arXiv</span><span lang="zh">在 arXiv 阅读论文</span></a></p>
+</header>
+
+<div class="shell">
+<aside class="side-toc-wrap"><nav class="side-toc" id="side-toc" aria-label="Contents"><span class="toc-marker" aria-hidden="true"></span></nav></aside>
+
+<figure class="wide hero">
+  <video id="teaser" controls muted loop playsinline preload="metadata" poster="assets/video/poster.jpg" width="1920" height="1080" data-autoplay>
+    <source src="assets/video/loo-p-teaser-1080.mp4" type="video/mp4">
+  </video>
+  <figcaption><span lang="en">The paper in under two minutes: a loop that reuses 4 blocks, the three factors Loo-P puts on its residuals, and what sharing costs in four tasks.</span><span lang="zh">不到两分钟看完这篇论文：反复使用 4 个 block 的循环，Loo-P 加在残差上的三个因子，以及参数共享在四个任务上的代价。</span></figcaption>
+</figure>
+
+<div class="tldr col">
+  <span class="label">TL;DR</span>
+  <ul class="findings" lang="en">
+    <li><strong>Can shared layers be trained more effectively?</strong> A looped Transformer reuses the same layers, but each pass receives a representation that the previous pass has already changed. Loo-P adjusts how strongly attention and feed-forward layers update that representation on each pass.</li>
+    <li><strong>Loo-P: One base learning rate is the best value in all models we swept.</strong> Across all nine language-model configurations, the learning rate chosen on a small model remained the best we tested as we increased the number of passes, the depth of the shared block, or both. <strong>The recipe adds no learned parameters.</strong></li>
+    <li><strong>In language, our Loo-P removes more than half of the naive loop's loss gap, not all of it.</strong> All three models ran 20 layers of computation. Validation loss fell from 2.614 with a naive loop to 2.568 with Loo-P, closing <strong>56% of the gap</strong> to the independent-layer model at 2.532. Would sharing layers carry the same cost in vision?</li>
+    <li><strong>Across three vision tasks, looped models reached similar or lower training loss with 35–45% fewer parameters at matched compute.</strong> The downstream results show where that translated into better performance.
+      <ul class="findings">
+        <li><strong>3D reconstruction.</strong> Even the naive loop estimated camera poses more accurately and reconstructed unseen views more faithfully than the independent-layer model. Loo-P improved both a little further.</li>
+        <li><strong>Text-to-image generation.</strong> With 45% fewer denoiser parameters, Loo-P edged ahead on both prompt-following benchmarks after fine-tuning. The independent-layer model retained the better FID.</li>
+        <li><strong>Class-to-image generation.</strong> Training loss nearly matched the independent-layer baseline, but the looped model still had worse gFID at matched compute.</li>
+      </ul>
+    </li>
+  </ul>
+  <ul class="findings" lang="zh">
+    <li><strong>共享层能训得更好吗？</strong>循环 Transformer 会反复调用同一组层，每次接收的却是上一轮更新过的表示。Loo-P 调整注意力层和前馈层在每一轮更新表示时的幅度。</li>
+    <li><strong>在我们测试的所有模型配置中，同一个基础学习率都表现最好。</strong>在九种语言模型配置中，无论是增加循环次数、加深共享层，还是同时增加两者，小模型上选出的学习率始终是所测值中最好的。<strong>这套方法不增加任何可学习参数。</strong></li>
+    <li><strong>在语言预训练上，Loo-P 追回了朴素循环一半以上的损失差距，但仍有差距。</strong>三个模型都执行了 20 层计算。验证损失从朴素循环的 2.614 降到 Loo-P 的 2.568，较独立层模型的 2.532 追回了<strong>原差距的 56%</strong>。到了视觉任务里，共享层也要付出同样的代价吗？</li>
+    <li><strong>在三个视觉任务上，同等计算量下，循环模型以少 35–45% 的参数取得了相近或更低的训练损失。</strong>下游评测表明，这种优势在不同任务上有不同的表现。
+      <ul class="findings">
+        <li><strong>三维重建。</strong>朴素循环已经比独立层模型更准确地估计了相机姿态，也更逼真地重建了未见视角。Loo-P 在两项上都略有提升。</li>
+        <li><strong>文生图。</strong>Loo-P 的去噪器少用 45% 的参数，微调后在两项提示遵循评测上都略胜。独立层模型的 FID 仍然更好。</li>
+        <li><strong>类别条件生图。</strong>循环模型的训练损失接近独立层基线，但在同等计算量下，它的 gFID 仍然更差。</li>
+      </ul>
+    </li>
+  </ul>
+</div>
+
+<nav class="toc col" id="toc" aria-label="Contents">
+  <span class="label"><span lang="en">Contents</span><span lang="zh">目录</span></span>
+  <ol>
+    <li><a href="#setup"><span lang="en">A looped Transformer reuses its middle</span><span lang="zh">循环 Transformer 重复使用中间的层</span></a></li>
+    <li><a href="#transfer"><span lang="en">One learning rate survives every shape we tried</span><span lang="zh">一个学习率通吃我们试过的所有形状</span></a></li>
+    <li><a href="#language"><span lang="en">In language, the loop still costs loss</span><span lang="zh">在语言上，循环仍然要付出损失</span></a></li>
+    <li><a href="#vision"><span lang="en">In three vision tasks, the same trade costs little or no training loss</span><span lang="zh">在三个视觉任务上，同样的交易几乎不抬高训练损失</span></a></li>
+    <li><a href="#why"><span lang="en">Why vision and not language? A hypothesis</span><span lang="zh">为什么是视觉而不是语言？一个假说</span></a></li>
+    <li><a href="#recipe"><span lang="en">The recipe: three multipliers on the Core</span><span lang="zh">方案：Core 上的三个乘子</span></a></li>
+    <li><a href="#alpha"><span lang="en">Why divide by L and not √L</span><span lang="zh">为什么除以 L 而不是 √L</span></a></li>
+    <li><a href="#open"><span lang="en">Open questions</span><span lang="zh">还没回答的问题</span></a></li>
+    <li><a href="#related"><span lang="en">Related work</span><span lang="zh">相关工作</span></a></li>
+  </ol>
+</nav>
+
+<!-- ===================================================================== 1 -->
+<article class="col">
+  <h2 id="setup"><span lang="en">A looped Transformer reuses its middle</span><span lang="zh">循环&nbsp;Transformer 重复使用<wbr>中间的层</span></h2>
+  <p lang="en">A looped Transformer applies the same blocks more than once. We use the sandwich layout from <a class="ref" href="#ref-huginn">Huginn</a>: a Prelude of <span class="tex">P</span> blocks, a Core of <span class="tex">L</span> blocks that is applied <span class="tex">R</span> times with shared weights, and a Coda of <span class="tex">C</span> blocks. The model stores <span class="tex">P+L+C</span> distinct blocks and runs at an effective depth of <span class="tex">P+RL+C</span>.</p>
+  <p lang="zh">循环 Transformer 把同一组层用不止一次。我们沿用 <a class="ref" href="#ref-huginn">Huginn</a> 的 sandwich 结构：<span class="tex">P</span> 层 Prelude，<span class="tex">L</span> 层 Core 以共享权重重复执行 <span class="tex">R</span> 次，最后是 <span class="tex">C</span> 层 Coda。模型只存 <span class="tex">P+L+C</span> 个不同的层，有效深度却是 <span class="tex">P+RL+C</span>。</p>
+  <p lang="en">The appeal is the parameter count. Our language model has <span class="tex">P=C=2</span> and <span class="tex">L=4</span>. At <span class="tex">R=4</span> it runs 20 blocks deep and stores 8: 105.79M parameters, against 190.74M for a non-looped model of the same depth and width.</p>
+  <p lang="zh">好处在参数量。我们的语言模型取 <span class="tex">P=C=2</span>、<span class="tex">L=4</span>。<span class="tex">R=4</span> 时它跑 20 层深，只存 8 层：105.79M 参数，而同样深度和宽度的非循环模型是 190.74M。</p>
+</article>
+
+<figure class="wide" id="figure-sandwich">
+  <p class="fig-title"><span lang="en">More visits add depth, not parameters</span><span lang="zh">访问次数增加，<wbr>深度变大，<wbr>参数不变</span></p>
+  <p class="fig-sub"><span lang="en">The language model used throughout: Prelude 2, Core 4, Coda 2, width 768. Choose the number of Core visits.</span><span lang="zh">全文使用的语言模型：Prelude 2 层、Core 4 层、Coda 2 层，宽度 768。选择 Core 被访问的次数。</span></p>
+  <div class="controls">
+    <span class="group-label" id="sand-R-label"><span lang="en">Core visits</span><span lang="zh">Core 访问次数</span></span>
+    <div class="seg" id="sand-R" role="group" aria-labelledby="sand-R-label">
+      <button type="button" data-v="1" aria-pressed="false">R = 1</button>
+      <button type="button" data-v="2" aria-pressed="false">R = 2</button>
+      <button type="button" data-v="4" aria-pressed="true">R = 4</button>
+      <button type="button" data-v="8" aria-pressed="false">R = 8</button>
+    </div>
+  </div>
+  <div class="scroll"><div class="chart" id="chart-sandwich"></div></div>
+  <div class="readout" id="read-sandwich" aria-live="polite"></div>
+  <noscript>
+  <div class="scroll">
+  <table class="data compact">
+    <thead><tr>
+      <th class="num">R</th><th class="num">Blocks run</th><th class="num">Blocks stored</th><th class="num">Looped</th><th class="num">Non-looped, same depth</th><th class="num">Fewer parameters</th>
+    </tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td class="num">8</td><td class="num">8</td><td class="num">105.79M</td><td class="num">105.79M</td><td class="num">–</td></tr>
+      <tr><td class="num">2</td><td class="num">12</td><td class="num">8</td><td class="num">105.79M</td><td class="num">≈ 134.1M</td><td class="num">21.1%</td></tr>
+      <tr><td class="num">4</td><td class="num">20</td><td class="num">8</td><td class="num">105.79M</td><td class="num">190.74M</td><td class="num">44.5%</td></tr>
+      <tr><td class="num">8</td><td class="num">36</td><td class="num">8</td><td class="num">105.79M</td><td class="num">≈ 304.0M</td><td class="num">65.2%</td></tr>
+    </tbody>
+  </table>
+  </div>
+  </noscript>
+  <figcaption><span lang="en">Top row: the blocks a token passes through, in order. Bottom row: the blocks whose weights are stored. Orange blocks are the Core, shared across visits. The non-looped size at R&nbsp;=&nbsp;4 is a trained baseline; at R&nbsp;=&nbsp;2 and R&nbsp;=&nbsp;8 it is our arithmetic from the per-block size, not a trained model.</span><span lang="zh">上排：一个 token 依次经过的层。下排：实际存储权重的层。橙色是 Core，各次访问共享。R&nbsp;=&nbsp;4 时的非循环模型大小来自训练过的基线；R&nbsp;=&nbsp;2 和 R&nbsp;=&nbsp;8 的数字是我们按每层参数量算出来的，没有训练过对应的模型。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">Two questions follow. How should hyperparameters move when <span class="tex">R</span> or <span class="tex">L</span> grows? And how much of a non-looped model's performance survives the sharing at matched compute? Loo-P is a pretraining recipe built for the first, and we use it to measure the second in four tasks. Results come first; the recipe is further down.</p>
+  <p lang="zh">随之而来两个问题。<span class="tex">R</span> 或 <span class="tex">L</span> 变大时，超参数该怎么跟着变？同等算力下，共享之后还能保住非循环模型多少性能？Loo-P 是为第一个问题设计的预训练方案，我们再用它在四个任务上测第二个问题。下面先讲结果，方案本身放在后面。</p>
+</article>
+
+<!-- ===================================================================== 2 -->
+<article class="col">
+  <h2 id="transfer"><span lang="en">One learning rate survives every shape we tried</span><span lang="zh">一个学习率<wbr>通吃<wbr>我们试过的<wbr>所有形状</span></h2>
+  <p lang="en">If a recipe transfers, the learning rate that is best for a small model is still best after the model is made deeper. We test this in language pretraining on <a class="ref" href="#ref-climb">Climb Mix</a>, with a fixed budget of 15.27B training tokens and five seeds per setting.</p>
+  <p lang="zh">如果一套方案能迁移，小模型上最好的学习率在模型加深之后应该还是最好的。我们在 <a class="ref" href="#ref-climb">Climb Mix</a> 语言预训练上检验这一点：训练预算固定为 15.27B token，每组设置五个随机种子。</p>
+</article>
+
+<figure class="wide" id="figure-lr">
+  <p class="fig-title"><span lang="en">The best tested learning rate does not move as the loop count grows</span><span lang="zh">循环次数增加，<wbr>测试过的<wbr>最优学习率<wbr>不动</span></p>
+  <p class="fig-sub"><span lang="en">Climb Mix validation cross-entropy after 15.27B tokens; Core depth L&nbsp;=&nbsp;4, width 768. Dots are five seeds, lines their mean, bars ±1 standard error.</span><span lang="zh">训练 15.27B token 后的 Climb Mix 验证交叉熵；Core 深度 L&nbsp;=&nbsp;4，宽度 768。小点是五个种子，折线是均值，误差棒为 ±1 个标准误。</span></p>
+  <div class="controls">
+    <span class="group-label" id="lr-R-label"><span lang="en">Highlight</span><span lang="zh">高亮</span></span>
+    <div class="seg" id="lr-R" role="group" aria-labelledby="lr-R-label">
+      <button type="button" data-v="all" aria-pressed="true"><span lang="en">All</span><span lang="zh">全部</span></button>
+      <button type="button" data-v="0" aria-pressed="false">R = 1</button>
+      <button type="button" data-v="1" aria-pressed="false">R = 2</button>
+      <button type="button" data-v="2" aria-pressed="false">R = 4</button>
+      <button type="button" data-v="3" aria-pressed="false">R = 8</button>
+    </div>
+  </div>
+  <div class="legend">
+    <span class="k-loop"><i class="sw"></i><span class="k-ink"><span lang="en">Loo-P, mean of 5 seeds</span><span lang="zh">Loo-P，5 个种子的均值</span></span></span>
+    <span class="k-loop"><i class="sw dot"></i><span class="k-ink"><span lang="en">lowest mean on the curve</span><span lang="zh">曲线上的最低均值</span></span></span>
+    <span class="k-ink"><i class="sw dash"></i><span><span lang="en">best mean of our Loop-μP reproduction at the same R</span><span lang="zh">我们复现的 Loop-μP 在同一 R 下的最好均值</span></span></span>
+  </div>
+  <div class="scroll"><div class="chart" id="chart-lr"></div></div>
+  <noscript><div class="plot"><a href="assets/fig/pdf/fig1-treatment.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img src="assets/fig/fig1-treatment.svg" alt="Validation cross-entropy against base learning rate for R = 1, 2, 4, 8" width="1500" height="1429"></a></div></noscript>
+  <figcaption><span lang="en">Filled markers show each curve's lowest mean; all four sit at a base learning rate of 0.0133. Each dashed line is the best of a separate learning-rate sweep for our reproduction of Loop-μP, an earlier scaling rule for looped Transformers. The horizontal axis is logarithmic. Hover or tap for values.</span><span lang="zh">实心标记是每条曲线的最低均值，四条都落在基础学习率 0.0133。每条虚线是我们复现的 Loop-μP（一套更早的循环 Transformer 缩放规则）单独扫学习率后的最好结果。横轴为对数刻度。悬停或点按查看数值。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">All four curves reach their lowest mean at 0.0133. The dashed lines are the baseline: <a class="ref" href="#ref-loopmup">Loop-μP</a>, an earlier scaling rule for looped Transformers, which we reproduced and swept over its own learning rates at each <span class="tex">R</span>. The Loo-P minimum is below that best value at every <span class="tex">R</span>; at <span class="tex">R=8</span>, 2.548 against 2.566.</p>
+  <p lang="zh">四条曲线的最低均值都在 0.0133。虚线是基线 <a class="ref" href="#ref-loopmup">Loop-μP</a>，一套更早的循环 Transformer 缩放规则：我们复现了它，并在每个 <span class="tex">R</span> 上单独扫了一遍学习率。在每个 <span class="tex">R</span> 上，Loo-P 的最低值都低于它的最好值；<span class="tex">R=8</span> 时是 2.548 对 2.566。</p>
+  <p lang="en">Two limits on this reading. “Best” means best on an 8-point grid, and the curves are shallow near the minimum: at <span class="tex">R=1</span> the two right-most points differ by 0.0016, less than the standard error of 0.0025 at the minimum. The claim is that the minimum does not drift, not that 0.0133 is sharply optimal. And the baseline is our own reproduction of Loop-μP, adapted to the sandwich layout.</p>
+  <p lang="zh">这个结论有两处限定。“最优”指的是 8 个网格点里的最优，而且曲线在最低点附近很平：<span class="tex">R=1</span> 时最右边两个点只差 0.0016，小于最低点处 0.0025 的标准误。我们说的是最低点没有漂移，不是说 0.0133 是一个尖锐的最优值。另外，基线是我们自己复现并改成 sandwich 结构的 Loop-μP。</p>
+  <p lang="en">The same holds when the Core gets deeper. Here Loo-P and Loop-μP differ in kind: Loop-μP scales Core residuals by <span class="tex">1/\sqrt{L}</span>, Loo-P by <span class="tex">1/L</span> (the section <a href="#alpha">Why divide by L and not √L</a> gives the reason). We hold <span class="tex">R=4</span> and grow <span class="tex">L</span> from 2 to 12; from the <span class="tex">(R, L) = (4, 4)</span> reference we then grow both together to <span class="tex">(8, 8)</span> and <span class="tex">(8, 12)</span>. The Loo-P minimum stays at 0.0133 on this sweep's 5-point grid.</p>
+  <p lang="zh">Core 加深时结论也一样。这里 Loo-P 和 Loop-μP 有本质区别：Loop-μP 把 Core 残差按 <span class="tex">1/\sqrt{L}</span> 缩放，Loo-P 按 <span class="tex">1/L</span>（原因见后面的“<a href="#alpha">为什么除以 L 而不是 √L</a>”一节）。固定 <span class="tex">R=4</span>、把 <span class="tex">L</span> 从 2 增大到 12；另外以 <span class="tex">(R, L) = (4, 4)</span> 为参照，把两者一起增大到 <span class="tex">(8, 8)</span> 和 <span class="tex">(8, 12)</span>。Loo-P 的最低点在这一轮扫描的 5 点网格上始终是 0.0133。</p>
+</article>
+
+<figure class="col tbl">
+  <p class="fig-title"><span lang="en">Loo-P at one learning rate stays below Loop-μP retuned for each shape</span><span lang="zh">只用一个学习率的&nbsp;Loo-P，<wbr>低于<wbr>逐个形状<wbr>重新调参的&nbsp;Loop-μP</span></p>
+  <div class="scroll">
+  <table class="data">
+    <thead><tr>
+      <th class="num">R</th><th class="num">L</th>
+      <th class="num"><span lang="en">Effective depth</span><span lang="zh">有效深度</span></th>
+      <th class="num"><span lang="en">Loo-P, LR 0.0133</span><span lang="zh">Loo-P，学习率 0.0133</span></th>
+      <th class="num"><span lang="en">Loop-μP, best tested LR</span><span lang="zh">Loop-μP，所测最优学习率</span></th>
+      <th class="num"><span lang="en">Difference</span><span lang="zh">差值</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td class="num">4</td><td class="num">2</td><td class="num">12</td><td class="num best">2.6447</td><td class="num">2.6720</td><td class="num">0.0273</td></tr>
+      <tr><td class="num">4</td><td class="num">4</td><td class="num">20</td><td class="num best">2.5680</td><td class="num">2.5890</td><td class="num">0.0210</td></tr>
+      <tr><td class="num">4</td><td class="num">8</td><td class="num">36</td><td class="num best">2.4906</td><td class="num">2.5070</td><td class="num">0.0164</td></tr>
+      <tr><td class="num">4</td><td class="num">12</td><td class="num">52</td><td class="num best">2.4435</td><td class="num">2.4577</td><td class="num">0.0142</td></tr>
+      <tr class="sep"><td class="num">8</td><td class="num">8</td><td class="num">68</td><td class="num best">2.4702</td><td class="num">2.4870</td><td class="num">0.0168</td></tr>
+      <tr><td class="num">8</td><td class="num">12</td><td class="num">100</td><td class="num best">2.4250</td><td class="num">2.4395</td><td class="num">0.0145</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">Mean Climb Mix validation cross-entropy over five seeds. Loo-P uses base learning rate 0.0133 in every row; our Loop-μP reproduction uses its best tested learning rate separately for each shape. Effective depth is 4 + RL. The difference column is our subtraction, Loop-μP minus Loo-P, so a positive value means Loo-P is lower.</span><span lang="zh">五个种子的 Climb Mix 验证交叉熵均值。Loo-P 每一行都用基础学习率 0.0133；我们复现的 Loop-μP 每个形状单独取测试过的最优学习率。有效深度为 4 + RL。差值一列是我们自己相减得到的：Loop-μP 减 Loo-P，正数表示 Loo-P 更低。</span></figcaption>
+</figure>
+
+<figure class="wide" id="figure-depth">
+  <p class="fig-title"><span lang="en">Loo-P minima stay put as the Core deepens; Loop-μP minima move</span><span lang="zh">Core&nbsp;加深时，<wbr>Loo-P&nbsp;的最低点<wbr>不动，<wbr>Loop-μP&nbsp;的最低点<wbr>在移动</span></p>
+  <p class="fig-sub"><span lang="en">(a, b) R&nbsp;=&nbsp;4 with L from 2 to 12. (c, d) R and L grown together. Stars mark the lowest tested mean.</span><span lang="zh">(a、b) R&nbsp;=&nbsp;4，L 从 2 到 12。(c、d) R 和 L 一起增大。星号是测试过的最低均值。</span></p>
+  <div class="grid2 labelled">
+    <div><p class="cell-label"><span lang="en">(a) Loo-P, R&nbsp;=&nbsp;4</span><span lang="zh">(a) Loo-P，R&nbsp;=&nbsp;4</span></p><div class="plot"><a href="assets/fig/pdf/fig2-b-axis-tpp80.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/fig2-b-axis-tpp80.svg" width="1300" height="1276" alt="Loo-P validation cross-entropy against base learning rate at R = 4 for L = 2, 4, 8, 12; all minima at 0.0133"></a></div></div>
+    <div><p class="cell-label"><span lang="en">(b) Loop-μP (our reproduction), R&nbsp;=&nbsp;4</span><span lang="zh">(b) Loop-μP（我们的复现），R&nbsp;=&nbsp;4</span></p><div class="plot"><a href="assets/fig/pdf/fig2-loopmup-b-axis-tpp80.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/fig2-loopmup-b-axis-tpp80.svg" width="1300" height="1276" alt="Loop-μP validation cross-entropy against base learning rate at R = 4 for L = 2, 4, 8, 12; minima at different learning rates"></a></div></div>
+    <div><p class="cell-label"><span lang="en">(c) Loo-P, R and L together</span><span lang="zh">(c) Loo-P，R 和 L 一起增大</span></p><div class="plot"><a href="assets/fig/pdf/fig2-c-axis-tpp80.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/fig2-c-axis-tpp80.svg" width="1300" height="1276" alt="Loo-P validation cross-entropy against base learning rate for (R, L) = (4, 4), (8, 8), (8, 12); all minima at 0.0133"></a></div></div>
+    <div><p class="cell-label"><span lang="en">(d) Loop-μP (our reproduction), R and L together</span><span lang="zh">(d) Loop-μP（我们的复现），R 和 L 一起增大</span></p><div class="plot"><a href="assets/fig/pdf/fig2-loopmup-c-axis-tpp80.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/fig2-loopmup-c-axis-tpp80.svg" width="1300" height="1276" alt="Loop-μP validation cross-entropy against base learning rate for (R, L) = (4, 4), (8, 8), (8, 12); minima shift to larger learning rates"></a></div></div>
+  </div>
+  <figcaption><span lang="en">Plots from the paper. Dashed lines in (a) and (c) are the lowest means from the matching curves in (b) and (d), so the Loo-P curves sit below a baseline that was retuned for each shape. In (b) the L&nbsp;=&nbsp;2 minimum and in (d) the R&nbsp;=&nbsp;8, L&nbsp;=&nbsp;8 minimum sit on the edge of the grid, so those two sweeps do not locate their optima.</span><span lang="zh">论文原图。(a)、(c) 里的虚线是 (b)、(d) 中对应曲线的最低均值，也就是说 Loo-P 的曲线低于一个为每种形状重新调过参的基线。(b) 中 L&nbsp;=&nbsp;2 和 (d) 中 R&nbsp;=&nbsp;8、L&nbsp;=&nbsp;8 的最低点都落在网格边缘，这两次扫描并没有找到它们真正的最优值。</span></figcaption>
+</figure>
+
+<article class="col">
+  <div class="takeaway">
+    <p lang="en"><strong>What this buys:</strong> a learning rate tuned on a small, cheap shape can be reused on a deeper one. We tested this transfer in language pretraining only.</p>
+    <p lang="zh"><strong>这意味着：</strong>在便宜的小形状上调好的学习率，可以直接用到更深的模型上。这种迁移我们只在语言预训练上验证过。</p>
+  </div>
+</article>
+
+<!-- ===================================================================== 3 -->
+<article class="col">
+  <h2 id="language"><span lang="en">In language, the loop still costs loss</span><span lang="zh">在语言上，<wbr>循环仍然<wbr>要付出损失</span></h2>
+  <p lang="en">Beating another looped recipe is not the same as matching a model with independent layers. At effective depth 20 we trained all three: a non-looped model, a naive loop that shares the same weights without our residual coefficients, and Loo-P.</p>
+  <p lang="zh">比另一种循环方案好，不等于追平各层独立的模型。在有效深度 20 上我们把三种都训了：非循环模型、共享同样权重但不加我们残差系数的朴素循环，以及 Loo-P。</p>
+</article>
+
+<figure class="col tbl">
+  <p class="fig-title"><span lang="en">Loo-P closes more than half of the naive loop's gap and leaves the rest</span><span lang="zh">Loo-P&nbsp;补上了<wbr>朴素循环<wbr>一半以上的<wbr>差距，<wbr>剩下的还在</span></p>
+  <div class="scroll">
+  <table class="data">
+    <thead><tr>
+      <th><span lang="en">Model</span><span lang="zh">模型</span></th>
+      <th class="num"><span lang="en">Parameters</span><span lang="zh">参数量</span></th>
+      <th class="num"><span lang="en">Effective depth</span><span lang="zh">有效深度</span></th>
+      <th class="num"><span lang="en">Val. CE ↓</span><span lang="zh">验证 CE ↓</span></th>
+      <th class="num"><span lang="en">Gap to non-looped</span><span lang="zh">与非循环的差距</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td><span lang="en">Non-looped</span><span lang="zh">非循环</span></td><td class="num">190.74M</td><td class="num">20</td><td class="num best">2.53166</td><td class="num">–</td></tr>
+      <tr><td><span lang="en">Naive loop</span><span lang="zh">朴素循环</span> (R&nbsp;=&nbsp;4, L&nbsp;=&nbsp;4)</td><td class="num">105.79M</td><td class="num">20</td><td class="num">2.61374</td><td class="num">+0.0821</td></tr>
+      <tr class="ours"><td>Loo-P (R&nbsp;=&nbsp;4, L&nbsp;=&nbsp;4)</td><td class="num">105.79M</td><td class="num">20</td><td class="num">2.56796</td><td class="num">+0.0363</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">Climb Mix validation cross-entropy after 15.27B training tokens. All three models have effective depth 20 at width 768 and use the same tokenizer and validation inputs. The gap column is our subtraction.</span><span lang="zh">训练 15.27B token 后的 Climb Mix 验证交叉熵。三个模型有效深度都是 20、宽度 768，分词器和验证输入相同。差距一列是我们自己相减得到的。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">Sharing removes 44.5% of the parameters. The naive loop pays 0.082 in validation cross-entropy for that, and Loo-P pays 0.036. More than half of the gap is gone; the rest is not.</p>
+  <p lang="zh">共享省掉了 44.5% 的参数。朴素循环为此付出 0.082 的验证交叉熵，Loo-P 付出 0.036。一半以上的差距没了，剩下的还在。</p>
+  <p lang="en">More visits do not buy the loss back in our runs at Core depth <span class="tex">L=4</span>. In the learning-rate sweep above, the best Loo-P mean at <span class="tex">R=8</span> is 2.548. That model runs 36 blocks deep, and it is still above the 20-block non-looped model's 2.532.</p>
+  <p lang="zh">在我们的实验里，Core 深度 <span class="tex">L=4</span> 时，多访问几次也补不回这段损失。上面的学习率扫描中，<span class="tex">R=8</span> 时 Loo-P 最好的均值是 2.548。这个模型跑 36 层深，仍然高于 20 层非循环模型的 2.532。</p>
+</article>
+
+<!-- ===================================================================== 4 -->
+<article class="col">
+  <h2 id="vision"><span lang="en">In three vision tasks, the same trade costs little or no training loss</span><span lang="zh">在三个视觉任务上，<wbr>同样的交易<wbr>几乎不抬高<wbr>训练损失</span></h2>
+  <p lang="en">We ran the same comparison in three vision tasks: 3D reconstruction with <a class="ref" href="#ref-erayzer">E-RayZer</a>, text-to-image generation with <a class="ref" href="#ref-minit2i">MiniT2I</a>, and class-to-image generation with <a class="ref" href="#ref-pixeldit">PixelDiT</a>. Each keeps its own backbone, and we loop its middle blocks. The chart puts all four tasks on one axis: training loss relative to that task's non-looped model at matched compute.</p>
+  <p lang="zh">同样的对比我们在三个视觉任务上各做了一遍：<a class="ref" href="#ref-erayzer">E-RayZer</a> 的 3D 重建、<a class="ref" href="#ref-minit2i">MiniT2I</a> 的文生图、<a class="ref" href="#ref-pixeldit">PixelDiT</a> 的类别条件生图。每个任务保留自己的主干网络，我们只把中间的层改成循环。下图把四个任务放到同一根轴上：同等算力下，训练损失相对该任务非循环模型的变化。</p>
+</article>
+
+<figure class="wide" id="figure-share">
+  <p class="fig-title"><span lang="en">Sharing costs loss in language and little or none in the three vision tasks</span><span lang="zh">参数共享<wbr>在语言上<wbr>损失更高，<wbr>在三个<wbr>视觉任务上<wbr>几乎没有代价</span></p>
+  <p class="fig-sub"><span lang="en">Training loss over the final 20% of training, as a change relative to each task's non-looped model at matched compute. Left of zero is lower loss.</span><span lang="zh">训练最后 20% 区间的训练损失，相对各任务算力对齐的非循环模型的变化。零线左边表示损失更低。</span></p>
+  <div class="legend">
+    <span class="k-loop"><i class="sw dot"></i><span class="k-ink">Loo-P</span></span>
+    <span class="k-naive"><i class="sw dot"></i><span class="k-ink"><span lang="en">Naive loop</span><span lang="zh">朴素循环</span></span></span>
+    <span class="k-dense"><i class="sw"></i><span class="k-ink"><span lang="en">Non-looped (zero line)</span><span lang="zh">非循环模型（零线）</span></span></span>
+  </div>
+  <div class="scroll"><div class="chart" id="chart-share"></div></div>
+  <noscript><div class="plot"><a href="assets/fig/pdf/fig1-sharing.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img src="assets/fig/fig1-sharing.svg" alt="Training-loss change relative to the non-looped model in four tasks" width="1500" height="1072"></a></div></noscript>
+  <figcaption><span lang="en">Each row is normalized by its own non-looped model, so rows are not comparable in absolute terms. Compute is matched per task: encoder forward operations in 3D, nominal denoiser compute in text-to-image, nominal training compute in class-to-image, and effective depth in language. Loo-P values are the labels printed in the paper; naive-loop values are read from the paper's vector figure. Percentages on the right are the parameters saved by sharing; for text-to-image that is denoiser parameters against the compute-matched 473M model.</span><span lang="zh">每一行用自己任务的非循环模型归一化，行与行之间不能比绝对值。算力按任务各自对齐：3D 是编码器前向运算量，文生图是去噪网络的名义算力，类别条件生图是名义训练算力，语言是有效深度。Loo-P 的数值是论文图上标注的数字；朴素循环的数值是从论文矢量图里读出来的。右侧百分比是共享省下的参数；文生图一行指去噪网络参数，对比的是算力对齐的 473M 模型。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">With Loo-P, training loss ends 1.35% below the non-looped model in 3D reconstruction and 0.79% below in text-to-image. In class-to-image it ends 0.21% above, and in language 1.53% above. Loo-P is ahead of the naive loop in language, text-to-image and 3D reconstruction; in class-to-image the two looped variants sit within 0.1 percentage points of each other.</p>
+  <p lang="zh">用 Loo-P 时，3D 重建的训练损失比非循环模型低 1.35%，文生图低 0.79%；类别条件生图高 0.21%，语言高 1.53%。在语言、文生图和 3D 重建上 Loo-P 好于朴素循环；在类别条件生图上，两种循环之间的差别不到 0.1 个百分点。</p>
+  <p lang="en">Training loss is not what gets evaluated downstream, so each task's own metrics follow. Those tables give one number per model and metric, without error bars; in text-to-image, GenEval and DPG are reported both before and after fine-tuning.</p>
+  <p lang="zh">训练损失不是下游真正评测的指标，所以下面给出每个任务自己的指标。这些表里每个模型的每项指标只有一个数字，没有误差棒；文生图的 GenEval 和 DPG 在微调前后各报一个数。</p>
+
+  <h3 id="vision-3d"><span lang="en">3D reconstruction: looping alone already helps</span><span lang="zh">3D&nbsp;重建：<wbr>光是循环<wbr>就已经有帮助</span></h3>
+  <p lang="en">We put the sandwich in both the pose encoder and the geometry encoder of E-RayZer, with <span class="tex">P=C=4</span> and <span class="tex">L=2</span>, and keep its prediction heads and renderer. Models are trained on the <a class="ref" href="#ref-dl3dv">DL3DV</a> training split and evaluated on its held-out 140-scene benchmark.</p>
+  <p lang="zh">我们把 sandwich 结构放进 E-RayZer 的位姿编码器和几何编码器（<span class="tex">P=C=4</span>、<span class="tex">L=2</span>），预测头和渲染器保持原样。模型在 <a class="ref" href="#ref-dl3dv">DL3DV</a> 训练集上训练，在留出的 140 个场景的基准上评测。</p>
+</article>
+
+<figure class="col tbl">
+  <p class="fig-title"><span lang="en">The naive loop already beats the non-looped model; Loo-P adds a little more</span><span lang="zh">朴素循环<wbr>已经超过<wbr>非循环模型，<wbr>Loo-P&nbsp;再多一点</span></p>
+  <div class="scroll">
+  <table class="data compact">
+    <thead><tr>
+      <th><span lang="en">Model</span><span lang="zh">模型</span></th><th class="num">R</th>
+      <th class="num"><span lang="en">Parameters</span><span lang="zh">参数量</span></th>
+      <th class="num"><span lang="en">Encoder TFLOPs</span><span lang="zh">编码器 TFLOPs</span></th>
+      <th class="num">RPA@5 ↑</th><th class="num">RPA@15 ↑</th><th class="num">PSNR (dB) ↑</th>
+    </tr></thead>
+    <tbody>
+      <tr><td><span lang="en">Non-looped</span><span lang="zh">非循环</span></td><td class="num">1</td><td class="num">245.83M</td><td class="num">1.114</td><td class="num">74.60</td><td class="num">89.90</td><td class="num">20.407</td></tr>
+      <tr><td><span lang="en">Naive loop</span><span lang="zh">朴素循环</span></td><td class="num">4</td><td class="num">160.88M</td><td class="num">1.114</td><td class="num">77.46</td><td class="num">90.48</td><td class="num">20.519</td></tr>
+      <tr class="ours"><td>Loo-P</td><td class="num">4</td><td class="num">160.88M</td><td class="num">1.114</td><td class="num">77.70</td><td class="num">90.52</td><td class="num">20.525</td></tr>
+      <tr class="ours sep"><td>Loo-P</td><td class="num">8</td><td class="num">160.88M</td><td class="num">1.670</td><td class="num">79.16</td><td class="num">90.79</td><td class="num">20.684</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">E-RayZer on the held-out DL3DV benchmark. RPA is relative-pose accuracy in percent, and the @5 and @15 columns are that accuracy at two error thresholds; PSNR is for novel-view synthesis. TFLOPs count encoder forward matrix operations for one scene window of ten 256×256 views. The last row uses 1.5× the encoder compute.</span><span lang="zh">E-RayZer 在留出的 DL3DV 基准上的结果。RPA 是相对位姿准确率（%），@5 和 @15 两列是它在两个误差阈值下的取值；PSNR 是新视角合成的指标。TFLOPs 统计一个场景窗口（10 张 256×256 视图）上编码器前向的矩阵运算量。最后一行的编码器算力是 1.5 倍。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">With 34.6% fewer parameters and the same encoder compute, the naive loop is already ahead of the non-looped model on all three metrics. Loo-P adds a smaller gain on top: RPA@5 goes from 77.46 to 77.70. Most of the improvement here comes from looping itself, not from our coefficients.</p>
+  <p lang="zh">参数少 34.6%、编码器算力相同，朴素循环在三个指标上就已经超过非循环模型。Loo-P 在此之上的增益更小：RPA@5 从 77.46 到 77.70。这里大部分提升来自循环本身，而不是我们的系数。</p>
+  <p lang="en">Eight visits raise all three metrics again without adding parameters. That costs 1.5× the encoder compute, so it is a second operating point, not a gain at the original budget.</p>
+  <p lang="zh">访问八次时三个指标继续上涨，参数不变。但编码器算力变成 1.5 倍，所以它是另一个工作点，而不是原预算下的增益。</p>
+</article>
+
+<figure class="wide">
+  <p class="fig-title"><span lang="en">One scene, same input views: the looped model repairs the floor</span><span lang="zh">同一个场景、<wbr>同样的<wbr>输入视图：<wbr>循环模型<wbr>修好了地板</span></p>
+  <div class="plot"><a href="assets/fig/pdf/erayzer-paired-comparison.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/erayzer-paired-comparison.jpg" width="2200" height="1319" alt="Five input views of a diner, then the non-looped render (PSNR 18.55 dB), the looped render (PSNR 20.03 dB) and the ground-truth view"></a></div>
+  <figcaption><span lang="en">Novel-view synthesis for one target view, from the paper. The non-looped render scores 18.55 dB PSNR and the looped render 20.03 dB. This is a single example; the table carries the evidence.</span><span lang="zh">论文中的一个新视角合成例子。非循环模型的渲染结果 PSNR 为 18.55 dB，循环模型为 20.03 dB。这只是一个例子，证据在上面的表里。</span></figcaption>
+</figure>
+
+<article class="col">
+  <h3 id="vision-t2i"><span lang="en">Text-to-image: only the Loo-P recipe puts the loop ahead on both GenEval and DPG</span><span lang="zh">文生图：<wbr>用上&nbsp;Loo-P 的方案，<wbr>循环才在&nbsp;GenEval 和&nbsp;DPG&nbsp;上<wbr>都领先</span></h3>
+  <p lang="en">MiniT2I-B/32 is a pixel-space denoiser conditioned on frozen FLAN-T5-Large text features, generating 512×512 images. The looped models use <span class="tex">P=C=6</span>, <span class="tex">L=5</span> and <span class="tex">R=4</span>: 17 distinct blocks at an effective depth of 32. Training is 250K pretraining updates on <a class="ref" href="#ref-cc12m">CC12M</a>, then 40K updates of supervised fine-tuning (SFT).</p>
+  <p lang="zh">MiniT2I-B/32 是像素空间的去噪网络，以冻结的 FLAN-T5-Large 文本特征为条件，生成 512×512 的图像。循环模型取 <span class="tex">P=C=6</span>、<span class="tex">L=5</span>、<span class="tex">R=4</span>：17 个不同的层，有效深度 32。先在 <a class="ref" href="#ref-cc12m">CC12M</a> 上预训练 25 万步，再做 4 万步监督微调（SFT）。</p>
+  <p lang="en">There are two non-looped baselines. The 17-block one matches the looped models' 260M parameters and uses about half their compute. The 32-block one matches their compute and has 473M parameters.</p>
+  <p lang="zh">这里有两个非循环基线。17 层的那个和循环模型一样是 260M 参数，算力大约只有一半；32 层的那个算力对齐，参数是 473M。</p>
+  <p lang="en">One difference besides the coefficients: Loo-P pretrains at a learning rate of <span class="tex">1.6\times10^{-3}</span>, while the naive loop and both non-looped baselines use <span class="tex">4\times10^{-4}</span>. The comparison below is therefore between whole training recipes, not between coefficients alone.</p>
+  <p lang="zh">除了系数之外还有一处不同：Loo-P 预训练用的学习率是 <span class="tex">1.6\times10^{-3}</span>，朴素循环和两个非循环基线用 <span class="tex">4\times10^{-4}</span>。所以下面比较的是整套训练方案，而不只是系数。</p>
+</article>
+
+<figure class="xwide tbl">
+  <p class="fig-title"><span lang="en">Loo-P at 260M edges past the compute-matched 473M model on GenEval and DPG; the naive loop does not</span><span lang="zh">260M&nbsp;的&nbsp;Loo-P 在&nbsp;GenEval 和&nbsp;DPG&nbsp;上<wbr>略高于<wbr>算力对齐的 473M&nbsp;模型，<wbr>朴素循环<wbr>做不到</span></p>
+  <div class="scroll">
+  <table class="data compact">
+    <thead><tr>
+      <th><span lang="en">Model</span><span lang="zh">模型</span></th><th class="num">R</th>
+      <th class="num"><span lang="en">Parameters</span><span lang="zh">参数量</span></th>
+      <th class="num">TFLOPs</th>
+      <th class="num">GenEval ↑<br><span lang="en">pretrain → SFT</span><span lang="zh">预训练 → SFT</span></th>
+      <th class="num">DPG ↑<br><span lang="en">pretrain → SFT</span><span lang="zh">预训练 → SFT</span></th>
+      <th class="num">FID ↓</th><th class="num">FD-DINOv2 ↓</th><th class="num">CMMD ↓</th>
+    </tr></thead>
+    <tbody>
+      <tr><td><span lang="en">Non-looped</span><span lang="zh">非循环</span></td><td class="num">1</td><td class="num">260M</td><td class="num">0.438</td><td class="num">53.34 → 84.46</td><td class="num">78.07 → 82.63</td><td class="num">27.63</td><td class="num">281.740</td><td class="num">1.0301</td></tr>
+      <tr><td><span lang="en">Naive loop</span><span lang="zh">朴素循环</span></td><td class="num">4</td><td class="num">260M</td><td class="num">0.806</td><td class="num">51.39 → 82.38</td><td class="num">78.56 → 83.33</td><td class="num">27.28</td><td class="num">296.525</td><td class="num">1.0223</td></tr>
+      <tr class="ours"><td>Loo-P</td><td class="num">4</td><td class="num">260M</td><td class="num">0.806</td><td class="num">55.21 → 85.83</td><td class="num">80.63 → 84.67</td><td class="num">27.62</td><td class="num">274.819</td><td class="num">0.9596</td></tr>
+      <tr class="sep"><td><span lang="en">Non-looped</span><span lang="zh">非循环</span></td><td class="num">1</td><td class="num">473M</td><td class="num">0.806</td><td class="num">53.58 → 85.29</td><td class="num">80.53 → 83.86</td><td class="num">26.32</td><td class="num">278.751</td><td class="num">0.9722</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">MiniT2I-B/32 before and after SFT. <a class="ref" href="#ref-geneval">GenEval</a> (%) and <a class="ref" href="#ref-dpg">DPG-Bench</a> measure compositional prompt following. FID, FD-DINOv2 and CMMD are all measured after SFT: FID on 30K COCO samples, and FD-DINOv2 and CMMD by comparing 30K generated images with the matching COCO reference set. TFLOPs are nominal denoiser compute.</span><span lang="zh">MiniT2I-B/32 在 SFT 前后的结果。<a class="ref" href="#ref-geneval">GenEval</a>（%）和 <a class="ref" href="#ref-dpg">DPG-Bench</a> 衡量对组合式提示词的遵循程度。FID、FD-DINOv2 和 CMMD 都在 SFT 之后测：FID 用 3 万个 COCO 样本，FD-DINOv2 和 CMMD 用 3 万张生成图对比对应的 COCO 参考集。TFLOPs 为去噪网络的名义算力。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">After SFT the naive loop finishes behind the compute-matched 473M model on both benchmarks: 82.38 against 85.29 on GenEval, 83.33 against 83.86 on DPG. On GenEval it is also behind the 260M non-looped model, which uses about half the compute.</p>
+  <p lang="zh">SFT 之后，朴素循环在两个基准上都落后于算力对齐的 473M 模型：GenEval 82.38 对 85.29，DPG 83.33 对 83.86。在 GenEval 上它甚至落后于只用一半左右算力的 260M 非循环模型。</p>
+  <p lang="en">Loo-P reaches 85.83 on GenEval and 84.67 on DPG, with 45% fewer denoiser parameters than the 473M model. FD-DINOv2 and CMMD also favor Loo-P. The larger model keeps the lower FID, 26.32 against 27.62.</p>
+  <p lang="zh">Loo-P 在 GenEval 上做到 85.83、DPG 上做到 84.67，去噪网络参数比 473M 模型少 45%。FD-DINOv2 和 CMMD 也是 Loo-P 更好。FID 仍然是大模型更低：26.32 对 27.62。</p>
+</article>
+
+<figure class="wide">
+  <p class="fig-title"><span lang="en">Same prompts, same initial noise: the looped model follows the spatial relation more closely</span><span lang="zh">同样的提示词、<wbr>同样的<wbr>初始噪声：<wbr>循环模型<wbr>把空间关系<wbr>画得更准</span></p>
+  <div class="plot trio"><a href="assets/fig/pdf/minit2i-paired-comparison.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/minit2i-pair-1.jpg" width="712" height="470" alt="Prompt: purple scissors. Non-looped image on the left, looped on the right"></a><a href="assets/fig/pdf/minit2i-paired-comparison.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/minit2i-pair-2.jpg" width="712" height="470" alt="Prompt: a couch below a cup. Non-looped image on the left, looped on the right"></a><a href="assets/fig/pdf/minit2i-paired-comparison.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/minit2i-pair-3.jpg" width="712" height="470" alt="Prompt: a frisbee right of a motorcycle. Non-looped image on the left, looped on the right"></a></div>
+  <figcaption><span lang="en">Three prompts from the paper, non-looped on the left of each pair and looped on the right. In the two spatial prompts the looped model places the objects more clearly: the cup sits above the couch rather than on its seat, and the frisbee lies to the right of the motorcycle rather than in front of its wheel. The scissors pair is less clear-cut: the non-looped render has a single blade, and the looped one has a stray purple wedge between the handles. Selected examples; the benchmark numbers are in the table above.</span><span lang="zh">论文里的三条提示词，每组左边是非循环模型，右边是循环模型。在两条空间关系的提示词上，循环模型把物体的位置画得更明确：杯子在沙发上方而不是坐垫上，飞盘在摩托车右边而不是前轮跟前。剪刀这一组没那么分明：非循环模型只画出一片刀刃，循环模型在两个把手之间多出一块紫色。例子是挑选过的，基准数字见上表。</span></figcaption>
+</figure>
+
+<article class="col">
+  <h3 id="vision-c2i"><span lang="en">Class-to-image: at four visits the loop gives something up</span><span lang="zh">类别条件生图：<wbr>访问四次时，<wbr>循环要让出<wbr>一些质量</span></h3>
+  <p lang="en">PixelDiT-XL generates ImageNet-1K images at 256×256. We loop its patch-level Transformer (<span class="tex">P=8</span>, <span class="tex">L=4</span>, <span class="tex">C=2</span>) and leave its four pixel-level blocks as they are. All rows are evaluated after 400,320 updates, using 50K samples from the exponential-moving-average (EMA) weights.</p>
+  <p lang="zh">PixelDiT-XL 生成 256×256 的 ImageNet-1K 图像。我们把它的 patch 级 Transformer 改成循环（<span class="tex">P=8</span>、<span class="tex">L=4</span>、<span class="tex">C=2</span>），四个像素级的层保持不变。所有行都在 400,320 步之后评测，用权重的指数移动平均（EMA）模型生成 5 万张样本。</p>
+</article>
+
+<figure class="xwide tbl">
+  <p class="fig-title"><span lang="en">At matched compute gFID goes from 2.26 to 2.75; eight visits bring it back at 1.4× compute</span><span lang="zh">同等算力下 gFID 从&nbsp;2.26 变成&nbsp;2.75；<wbr>访问八次<wbr>能追回来，<wbr>代价是 1.4&nbsp;倍算力</span></p>
+  <div class="scroll">
+  <table class="data compact">
+    <thead><tr>
+      <th><span lang="en">Model</span><span lang="zh">模型</span></th><th class="num">R</th>
+      <th class="num"><span lang="en">Parameters</span><span lang="zh">参数量</span></th>
+      <th class="num">TFLOPs</th>
+      <th class="num">gFID ↓</th><th class="num">sFID ↓</th><th class="num">IS ↑</th>
+      <th class="num"><span lang="en">Precision ↑</span><span lang="zh">精确率 ↑</span></th>
+      <th class="num"><span lang="en">Recall ↑</span><span lang="zh">召回率 ↑</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td><span lang="en">Non-looped</span><span lang="zh">非循环</span></td><td class="num">1</td><td class="num">797.38M</td><td class="num">0.989</td><td class="num">2.2583</td><td class="num">4.9459</td><td class="num">64.4651</td><td class="num">0.7898</td><td class="num">0.5990</td></tr>
+      <tr><td><span lang="en">Naive loop</span><span lang="zh">朴素循环</span></td><td class="num">4</td><td class="num">510.60M</td><td class="num">0.989</td><td class="num">2.8348</td><td class="num">5.1585</td><td class="num">59.3902</td><td class="num">0.7745</td><td class="num">0.5904</td></tr>
+      <tr class="ours"><td>Loo-P</td><td class="num">4</td><td class="num">510.60M</td><td class="num">0.989</td><td class="num">2.7511</td><td class="num">5.2541</td><td class="num">59.8168</td><td class="num">0.7776</td><td class="num">0.5999</td></tr>
+      <tr class="ours sep"><td>Loo-P</td><td class="num">8</td><td class="num">510.60M</td><td class="num">1.398</td><td class="num">2.2423</td><td class="num">4.9312</td><td class="num">63.6385</td><td class="num">0.7713</td><td class="num">0.6057</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">PixelDiT-XL on ImageNet-1K 256×256, evaluated with the ADM suite. gFID is the Fréchet Inception Distance of generated samples, sFID its spatial variant, and IS the Inception Score. The first three rows have matched nominal training compute; the last row uses 1.413× as much.</span><span lang="zh">PixelDiT-XL 在 ImageNet-1K 256×256 上的结果，用 ADM 评测套件。gFID 是生成样本的 Fréchet Inception Distance，sFID 是它的空间版本，IS 是 Inception Score。前三行的名义训练算力相同，最后一行是 1.413 倍。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">Class-to-image is the vision task where sharing costs the most quality at matched compute. With 36.0% fewer parameters, training loss is within 0.21% of the non-looped model, but gFID is 2.75 against 2.26. Loo-P is ahead of the naive loop on gFID, IS, precision and recall, and slightly behind on sFID.</p>
+  <p lang="zh">类别条件生图是同等算力下共享代价最大的视觉任务。参数少 36.0%，训练损失只比非循环模型高 0.21%，但 gFID 是 2.75 对 2.26。Loo-P 在 gFID、IS、精确率和召回率上好于朴素循环，sFID 略差。</p>
+  <p lang="en">Going to eight visits brings gFID to 2.24 and sFID to 4.93, level with the non-looped model, and recall slightly above it. IS and precision stay lower, and the model now uses 1.413× the compute.</p>
+  <p lang="zh">访问八次时 gFID 到 2.24、sFID 到 4.93，和非循环模型持平，召回率略高。IS 和精确率仍然更低，而且算力变成了 1.413 倍。</p>
+</article>
+
+<figure class="wide">
+  <p class="fig-title"><span lang="en">Same class labels and initial noise: at four visits the looped samples look cleaner while gFID is worse</span><span lang="zh">同样的<wbr>类别标签和<wbr>初始噪声：<wbr>访问四次时，<wbr>循环模型的样本<wbr>更干净，<wbr>但 gFID 更差</span></p>
+  <div class="plot"><a href="assets/fig/pdf/pixeldit-paired-comparison.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img class="wide-only" loading="lazy" src="assets/fig/pixeldit-paired-comparison.jpg" width="2200" height="515" alt="Eight ImageNet classes; top row from the non-looped PixelDiT, bottom row from the looped model"><div class="narrow-only"><img loading="lazy" src="assets/fig/pixeldit-half-1.jpg" width="1133" height="515" alt="ImageNet classes 1 to 4; top row from the non-looped PixelDiT, bottom row from the looped model"><img loading="lazy" src="assets/fig/pixeldit-half-2.jpg" width="1133" height="515" alt="ImageNet classes 5 to 8; top row non-looped, bottom row looped"></div></a></div>
+  <figcaption><span lang="en">Rows labelled Non-loop come from the non-looped model; rows labelled Loop come from the looped model at R&nbsp;=&nbsp;4, with the same inference FLOPs, class labels and initial noise, so each image sits directly below its non-looped counterpart. In these eight samples the looped model produces cleaner object structure, while its gFID over 50K samples is worse. A few selected images cannot settle what the distribution-level metrics measure.</span><span lang="zh">标着 Non-loop 的一排来自非循环模型，标着 Loop 的一排来自循环模型（R&nbsp;=&nbsp;4），两者的推理 FLOPs、类别标签和初始噪声都相同，所以每张循环模型的图就在对应的非循环图正下方。在这八张样本里循环模型的物体结构更干净，但它在 5 万张样本上的 gFID 更差。几张挑出来的图回答不了分布层面的指标要回答的问题。</span></figcaption>
+</figure>
+
+<article class="col">
+  <details>
+    <summary><span lang="en">Training-loss curves for all four tasks</span><span lang="zh">四个任务的训练损失曲线</span></summary>
+    <div class="grid2 labelled">
+      <div><p class="cell-label"><span lang="en">Language</span><span lang="zh">语言</span></p><div class="plot"><a href="assets/fig/pdf/tl-language.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/tl-language.svg" width="1300" height="1954" alt="Language training cross-entropy, full run and final 20%"></a></div></div>
+      <div><p class="cell-label"><span lang="en">3D reconstruction (E-RayZer)</span><span lang="zh">3D 重建（E-RayZer）</span></p><div class="plot"><a href="assets/fig/pdf/tl-erayzer.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/tl-erayzer.svg" width="1300" height="1954" alt="E-RayZer training loss, full run and final 20%"></a></div></div>
+      <div><p class="cell-label"><span lang="en">Class-to-image (PixelDiT)</span><span lang="zh">类别条件生图（PixelDiT）</span></p><div class="plot"><a href="assets/fig/pdf/tl-pixeldit.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/tl-pixeldit.svg" width="1300" height="1954" alt="PixelDiT training loss, full run and final 20%"></a></div></div>
+      <div><p class="cell-label"><span lang="en">Text-to-image (MiniT2I)</span><span lang="zh">文生图（MiniT2I）</span></p><div class="plot"><a href="assets/fig/pdf/tl-minit2i.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/tl-minit2i.svg" width="1300" height="1954" alt="MiniT2I training loss, full run and final 20%"></a></div></div>
+    </div>
+    <p class="cap"><span lang="en">Plots from the paper. Orange: Loo-P. Gray: naive loop. Blue: non-looped, compute-matched. In each panel the top plot is the full run and the bottom plot is the final 20%, the window the chart above summarizes.</span><span lang="zh">论文原图。橙色：Loo-P；灰色：朴素循环；蓝色：算力对齐的非循环模型。每格上图是完整训练过程，下图是最后 20%，也就是上面那张图汇总的区间。</span></p>
+  </details>
+  <details>
+    <summary><span lang="en">More samples from the looped models</span><span lang="zh">循环模型的更多样本</span></summary>
+    <div class="plot"><a href="assets/fig/pdf/erayzer-loop-gallery.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/erayzer-loop-gallery.jpg" width="2400" height="4115" alt="Novel-view synthesis results from the looped E-RayZer on DL3DV test scenes"></a></div>
+    <p class="cap"><span lang="en">Looped E-RayZer on the DL3DV test split. Each scene shows five input views (left), five predicted novel views (upper right) and the ground truth (lower right).</span><span lang="zh">循环版 E-RayZer 在 DL3DV 测试集上的结果。每个场景：五张输入视图（左）、五张预测的新视角（右上）和对应的真值（右下）。</span></p>
+    <div class="plot"><a href="assets/fig/pdf/minit2i-loop-gallery.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/minit2i-loop-gallery.jpg" width="2400" height="3106" alt="Images generated by the looped MiniT2I"></a></div>
+    <p class="cap"><span lang="en">Images generated by the looped MiniT2I.</span><span lang="zh">循环版 MiniT2I 生成的图像。</span></p>
+    <div class="plot"><a href="assets/fig/pdf/pixeldit-loop-gallery.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/pixeldit-loop-gallery.jpg" width="2400" height="3106" alt="ImageNet 256×256 images generated by the looped PixelDiT"></a></div>
+    <p class="cap"><span lang="en">Images generated by the looped PixelDiT, ImageNet 256×256.</span><span lang="zh">循环版 PixelDiT 生成的图像，ImageNet 256×256。</span></p>
+  </details>
+</article>
+
+<!-- ===================================================================== 5 -->
+<article class="col">
+  <h2 id="why"><span lang="en">Why vision and not language? A hypothesis, not a result</span><span lang="zh">为什么是视觉<wbr>而不是语言？<wbr>这是假说，<wbr>不是结论</span></h2>
+  <p lang="en">We did not isolate the cause. The four tasks differ in architecture, data and objective all at once, so nothing here separates “vision” from “this particular backbone”.</p>
+  <p lang="zh">我们没有把原因分离出来。四个任务的架构、数据和训练目标同时都不一样，所以这里没有任何证据能把“视觉”和“这个具体的主干网络”区分开。</p>
+  <p lang="en">Our working hypothesis is that looping suits tasks whose input already carries rich structure to refine step by step, and suits less well tasks that expand a sparse condition or lean on many distinct layers.</p>
+  <p lang="zh">我们目前的假说是：如果输入本身已经带有丰富的结构，可以一步步细化，循环就合适；如果任务要从很稀疏的条件展开，或者更依赖许多各不相同的层，循环就没那么合适。</p>
+  <p lang="en">In 3D reconstruction, multi-view observations supply dense geometric constraints. Text-to-image receives a compositional prompt through a frozen text encoder. Class-to-image starts from a single class label, and it is the vision task where the loop gave up the most.</p>
+  <p lang="zh">3D 重建里，多视图观测提供了稠密的几何约束。文生图通过冻结的文本编码器拿到组合式的提示词。类别条件生图只从一个类别标签出发，而它正是循环让出质量最多的视觉任务。</p>
+</article>
+
+<figure class="wide">
+  <p class="fig-title"><span lang="en">Each vision task predicts far more values than it reads tokens; language predicts one target per token</span><span lang="zh">视觉任务<wbr>要预测的值<wbr>远多于<wbr>读入的&nbsp;token；<wbr>语言是<wbr>每个&nbsp;token <wbr>预测<wbr>一个目标</span></p>
+  <div class="plot"><a href="assets/fig/pdf/pretraining-io-counts.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img loading="lazy" src="assets/fig/pretraining-io-counts.svg" width="1500" height="904" alt="Bar chart of input tokens and final predictions per training example for E-RayZer, PixelDiT, MiniT2I and language"></a></div>
+  <figcaption><span lang="en">Counts per training example, from the paper. E-RayZer: 3,890 input tokens and 327,680 pixel positions. PixelDiT: 256 and 65,536. MiniT2I: 512 (256 image and 256 text) and 262,144. Language: 4,096 tokens and 4,095 next-token targets, each over a 32,000-token vocabulary. Both rows use the same logarithmic scale, starting at 100.</span><span lang="zh">每个训练样本的数量，论文原图。E-RayZer：3,890 个输入 token，327,680 个像素位置。PixelDiT：256 和 65,536。MiniT2I：512（256 图像 + 256 文本）和 262,144。语言：4,096 个 token，4,095 个下一 token 目标，每个目标在 32,000 的词表上预测。上下两行用同一个对数刻度，从 100 起。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">Language pretraining has no spatial decoding stage: 4,096 tokens go in and 4,095 next-token predictions come out. We suspect this puts more weight on independent layer capacity, which is exactly what sharing removes. That is a reading of four data points. Whether looped language models pay off in reasoning, post-training or test-time compute is outside what we measured.</p>
+  <p lang="zh">语言预训练没有空间解码这一步：进去 4,096 个 token，出来 4,095 个下一 token 预测。我们猜这让模型更依赖各层独立的容量，而共享拿掉的恰恰是这个。这只是对四个数据点的解读。循环语言模型在推理、后训练或测试时计算上是否划算，不在我们测量的范围内。</p>
+</article>
+
+<!-- ===================================================================== 6 -->
+<article class="col">
+  <h2 id="recipe"><span lang="en">The recipe: three multipliers on the Core's residual branches</span><span lang="zh">方案：<wbr>Core&nbsp;残差分支上的<wbr>三个乘子</span></h2>
+  <p lang="en">Inside the Core, at visit <span class="tex">r</span>, each pre-norm block computes</p>
+  <p lang="zh">在 Core 内部，第 <span class="tex">r</span> 次访问时，每个 pre-norm 层计算</p>
+  <div class="eqrow"><div class="tex display">z = x + \gamma_{A,r}\,\mathrm{Attn}(\mathrm{Norm}(x)),</div><div class="tex display">x^{+} = z + \gamma_{F,r}\,\mathrm{FFN}(\mathrm{Norm}(z))</div></div>
+  <p lang="en">The Prelude and Coda keep both coefficients at 1. In the Core, each coefficient is a product of three factors:</p>
+  <p lang="zh">Prelude 和 Coda 的两个系数保持为 1。在 Core 里，每个系数是三个因子的乘积：</p>
+  <div class="eqrow"><div class="tex display">\gamma_{A,r} = g_{R,L}\; w_A\; v_r,</div><div class="tex display">\gamma_{F,r} = g_{R,L}\; w_F\; v_r</div></div>
+  <ul class="findings" lang="en">
+    <li><strong>Module-wise, set by <span class="tex">\rho</span>.</strong> <span class="tex">w_A = \rho\sqrt{2/(1+\rho^2)}</span> and <span class="tex">w_F = \sqrt{2/(1+\rho^2)}</span>. Their ratio is <span class="tex">\rho</span> and <span class="tex">w_A^2 + w_F^2 = 2</span>, so <span class="tex">\rho</span> moves weight between attention and the FFN without changing the total.</li>
+    <li><strong>Visit-wise, set by <span class="tex">\beta</span>.</strong> <span class="tex">v_r = 1 + \beta\cos\!\big(\pi (r+\tfrac12)/R\big)</span> for <span class="tex">r = 0,\dots,R-1</span>, with <span class="tex">|\beta| &lt; 1</span>. It averages to 1 over the visits. Its mean square is <span class="tex">1+\beta^2/2</span> for <span class="tex">R \ge 2</span>, 12.5% above 1 at <span class="tex">|\beta| = 0.5</span>, so the visit weights are normalized in the mean, not in the square. A positive <span class="tex">\beta</span> makes early visits larger and late visits smaller; a negative one does the reverse.</li>
+    <li><strong>Global, <span class="tex">g_{R,L} = (R_0/R)(L_0/L)</span>.</strong> Relative to a base shape <span class="tex">(R_0, L_0)</span>, every Core branch shrinks in proportion as the Core is visited more often or made deeper.</li>
+  </ul>
+  <ul class="findings" lang="zh">
+    <li><strong>按模块分配，由 <span class="tex">\rho</span> 决定。</strong><span class="tex">w_A = \rho\sqrt{2/(1+\rho^2)}</span>，<span class="tex">w_F = \sqrt{2/(1+\rho^2)}</span>。两者之比是 <span class="tex">\rho</span>，且 <span class="tex">w_A^2 + w_F^2 = 2</span>，所以 <span class="tex">\rho</span> 只是在注意力和 FFN 之间挪动权重，总量不变。</li>
+    <li><strong>按访问分配，由 <span class="tex">\beta</span> 决定。</strong><span class="tex">v_r = 1 + \beta\cos\!\big(\pi (r+\tfrac12)/R\big)</span>，<span class="tex">r = 0,\dots,R-1</span>，<span class="tex">|\beta| &lt; 1</span>。它在各次访问上的平均值是 1。它的平方均值在 <span class="tex">R \ge 2</span> 时是 <span class="tex">1+\beta^2/2</span>，<span class="tex">|\beta| = 0.5</span> 时比 1 高 12.5%，所以访问权重只在均值上归一，不在平方上归一。<span class="tex">\beta</span> 为正时前几次访问更大、后几次更小；为负时反过来。</li>
+    <li><strong>全局因子 <span class="tex">g_{R,L} = (R_0/R)(L_0/L)</span>。</strong>相对基准形状 <span class="tex">(R_0, L_0)</span>，Core 被访问得越多或者越深，每个残差分支就按比例缩小。</li>
+  </ul>
+</article>
+
+<figure class="wide" id="figure-coef">
+  <p class="fig-title"><span lang="en">The module split keeps its squared sum at 2 and the visit schedule keeps its mean at 1</span><span lang="zh">模块权重的<wbr>平方和<wbr>保持为 2，<wbr>访问权重的<wbr>均值<wbr>保持为 1</span></p>
+  <p class="fig-sub"><span lang="en">Multipliers on the Core's attention and FFN branches at each visit, before the global factor g. The dashed line is a unit residual.</span><span lang="zh">每次访问时 Core 的注意力分支和 FFN 分支上的乘子，不含全局因子 g。虚线是单位残差。</span></p>
+  <div class="controls">
+    <span class="group-label" id="coef-preset-label"><span lang="en">Setting</span><span lang="zh">设置</span></span>
+    <div class="seg" id="coef-preset" role="group" aria-labelledby="coef-preset-label">
+      <button type="button" data-rho="2" data-beta="0.5" aria-pressed="true"><span lang="en">Language</span><span lang="zh">语言</span></button>
+      <button type="button" data-rho="2" data-beta="-0.5" aria-pressed="false"><span lang="en">3D, class-to-image</span><span lang="zh">3D、类别条件生图</span></button>
+      <button type="button" data-rho="1" data-beta="0.5" aria-pressed="false"><span lang="en">Text-to-image</span><span lang="zh">文生图</span></button>
+      <button type="button" data-rho="1" data-beta="0" aria-pressed="false"><span lang="en">Unit</span><span lang="zh">单位残差</span></button>
+    </div>
+  </div>
+  <div class="controls">
+    <span class="group-label" id="coef-R-label"><span lang="en">Core visits</span><span lang="zh">Core 访问次数</span></span>
+    <div class="seg" id="coef-R" role="group" aria-labelledby="coef-R-label">
+      <button type="button" data-v="1" aria-pressed="false">R = 1</button>
+      <button type="button" data-v="2" aria-pressed="false">R = 2</button>
+      <button type="button" data-v="4" aria-pressed="true">R = 4</button>
+      <button type="button" data-v="8" aria-pressed="false">R = 8</button>
+    </div>
+  </div>
+  <div class="controls">
+    <label class="slider-row">ρ <input type="range" id="coef-rho" min="0.5" max="3" step="0.1" value="2" aria-label="rho"><output id="coef-rho-out">2.0</output></label>
+    <label class="slider-row">β <input type="range" id="coef-beta" min="-0.9" max="0.9" step="0.1" value="0.5" aria-label="beta"><output id="coef-beta-out">0.5</output></label>
+  </div>
+  <div class="legend">
+    <span class="k-loop"><i class="sw box"></i><span class="k-ink"><span lang="en">attention, w<sub>A</sub>·v<sub>r</sub></span><span lang="zh">注意力，w<sub>A</sub>·v<sub>r</sub></span></span></span>
+    <span class="k-naive"><i class="sw box"></i><span class="k-ink">FFN, w<sub>F</sub>·v<sub>r</sub></span></span>
+  </div>
+  <div class="scroll"><div class="chart" id="chart-coef"></div></div>
+  <div class="readout" id="read-coef" aria-live="polite"></div>
+  <noscript><p class="note">This figure is drawn with JavaScript. At the language setting (ρ = 2, β = 0.5, R = 4): w<sub>A</sub> = 1.265, w<sub>F</sub> = 0.632, and visit weights 1.46, 1.19, 0.81, 0.54.</p></noscript>
+  <figcaption><span lang="en">The first three presets are the values used in the paper's four tasks; “Unit” sets every multiplier to 1. Whatever the sliders say, the squared module weights sum to 2 and the visit weights average to 1; the readout also shows the visit weights' mean square, which a nonzero β raises above 1 once R&nbsp;≥&nbsp;2.</span><span lang="zh">前三个预设是论文四个任务实际使用的取值；“单位残差”把所有乘子都设为 1。不管滑块怎么拖，两个模块权重的平方和都是 2，各次访问权重的平均值都是 1；读数里还给出访问权重的平方均值，R&nbsp;≥&nbsp;2 时只要 β 不为 0 它就高于 1。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">We pick <span class="tex">\rho</span> and <span class="tex">\beta</span> with a small proxy scan per task and then hold them fixed as the model changes shape. They are constants: no learned parameters and no visit-specific weight copies.</p>
+  <p lang="zh"><span class="tex">\rho</span> 和 <span class="tex">\beta</span> 在每个任务上用一次小规模的代理扫描选定，之后模型形状怎么变都不再动。它们是常数：不增加可学习参数，也不为每次访问复制一份权重。</p>
+  <p lang="en">The values are not universal. Language uses <span class="tex">\rho=2, \beta=0.5</span>; E-RayZer and PixelDiT use <span class="tex">\rho=2, \beta=-0.5</span>; MiniT2I uses <span class="tex">\rho=1, \beta=0.5</span>. Even the sign of <span class="tex">\beta</span> differs between tasks, so a new task needs its own scan.</p>
+  <p lang="zh">这些取值并不通用。语言用 <span class="tex">\rho=2, \beta=0.5</span>；E-RayZer 和 PixelDiT 用 <span class="tex">\rho=2, \beta=-0.5</span>；MiniT2I 用 <span class="tex">\rho=1, \beta=0.5</span>。连 <span class="tex">\beta</span> 的符号在不同任务上都不一样，所以新任务需要自己扫一遍。</p>
+  <p lang="en">The other half of the recipe is the optimizer. Loo-P starts from the <a class="ref" href="#ref-loopmup">Loop-μP</a> parameterization and changes how things scale with Core depth: the residual exponent goes from ½ to 1, the learning rates lose their depth factor, and AdamW's <span class="tex">\epsilon</span> in the blocks takes a full <span class="tex">1/L</span>.</p>
+  <p lang="zh">方案的另一半在优化器。Loo-P 从 <a class="ref" href="#ref-loopmup">Loop-μP</a> 的参数化出发，改掉了随 Core 深度缩放的方式：残差的指数从 ½ 变成 1，学习率不再带深度因子，各层 AdamW 的 <span class="tex">\epsilon</span> 按完整的 <span class="tex">1/L</span> 缩放。</p>
+</article>
+
+<figure class="col tbl">
+  <p class="fig-title"><span lang="en">Loo-P moves the Core-depth factor out of the learning rates and into the residuals and ε</span><span lang="zh">Loo-P 把 Core 深度因子<wbr>从学习率里拿掉，<wbr>放进残差和 ε</span></p>
+  <div class="scroll">
+  <table class="data math">
+    <thead><tr>
+      <th></th><th>Loop-μP</th><th>Loo-P</th>
+    </tr></thead>
+    <tbody>
+      <tr><td><span lang="en">Core attention residual</span><span lang="zh">Core <span class="nb">注意力残差</span></span></td><td><span class="tex">x + m_R^{-1} m_L^{-1/2}\,\mathrm{Attn}</span></td><td><span class="tex">x + m_R^{-1} m_L^{-1}\, w_A v_r\,\mathrm{Attn}</span></td></tr>
+      <tr><td><span lang="en">Core FFN residual</span><span lang="zh">Core <span class="nb">FFN 残差</span></span></td><td><span class="tex">z + m_R^{-1} m_L^{-1/2}\,\mathrm{FFN}</span></td><td><span class="tex">z + m_R^{-1} m_L^{-1}\, w_F v_r\,\mathrm{FFN}</span></td></tr>
+      <tr><td><span lang="en"><span class="nb">Hidden-weight</span> learning rate</span><span lang="zh"><span class="nb">隐藏层权重</span><span class="nb">学习率</span></span></td><td><span class="tex">\eta\, m_N^{-1} m_L^{-1/2}</span></td><td><span class="tex">\eta\, m_N^{-1}</span></td></tr>
+      <tr><td><span lang="en"><span class="nb">Pre-norm</span> and <span class="nb">hidden-bias</span> learning rate</span><span lang="zh"><span class="nb">pre-norm 与</span><span class="nb">隐藏层偏置</span><span class="nb">学习率</span></span></td><td><span class="tex">\eta\, m_L^{-1/2}</span></td><td><span class="tex">\eta</span></td></tr>
+      <tr><td><span lang="en">AdamW <span class="tex">\epsilon</span> in blocks</span><span lang="zh">各层 AdamW 的 <span class="tex">\epsilon</span></span></td><td><span class="tex">\epsilon\, m_N^{-1} m_L^{-1/2}</span></td><td><span class="tex">\epsilon\, m_N^{-1} m_L^{-1}</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span lang="en">From the paper's parameterization table; rows that are identical in both columns are omitted. <span class="tex">m_R = R/R_0</span>, <span class="tex">m_L = L/L_0</span> and <span class="tex">m_N</span> are the recurrence, Core-depth and width multipliers relative to the base model, and <span class="tex">L</span> counts unique Core blocks. Our sweeps hold the width fixed.</span><span lang="zh">摘自论文的参数化表，两列相同的行已省略。<span class="tex">m_R = R/R_0</span>、<span class="tex">m_L = L/L_0</span> 和 <span class="tex">m_N</span> 分别是循环次数、Core 深度和宽度相对基准模型的倍数，<span class="tex">L</span> 只数 Core 里不同的层。我们的扫描里宽度是固定的。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">Put together, using it looks like this:</p>
+  <p lang="zh">合起来，用法是这样的：</p>
+  <ol class="recipe" lang="en">
+    <li>Arrange the model as Prelude, Core, Coda, and loop only the Core. Leave Prelude and Coda residuals at 1.</li>
+    <li>Pick <span class="tex">\rho</span> and <span class="tex">\beta</span> with a small proxy scan on the task, then freeze them.</li>
+    <li>Multiply each Core residual branch by <span class="tex">(R_0/R)(L_0/L)</span>, by <span class="tex">w_A</span> or <span class="tex">w_F</span>, and by <span class="tex">v_r</span> for the current visit.</li>
+    <li>Scale AdamW's <span class="tex">\epsilon</span> in the blocks by <span class="tex">L_0/L</span>, and do not rescale the learning rate with <span class="tex">R</span> or <span class="tex">L</span>.</li>
+    <li>Tune the base learning rate once on a small shape and reuse it on larger ones. We checked this last step in language pretraining only.</li>
+  </ol>
+  <ol class="recipe" lang="zh">
+    <li>把模型排成 Prelude、Core、Coda，只循环 Core。Prelude 和 Coda 的残差系数保持为 1。</li>
+    <li>在目标任务上用一次小规模代理扫描选出 <span class="tex">\rho</span> 和 <span class="tex">\beta</span>，然后固定。</li>
+    <li>Core 的每个残差分支乘上 <span class="tex">(R_0/R)(L_0/L)</span>、<span class="tex">w_A</span> 或 <span class="tex">w_F</span>，以及当前这次访问的 <span class="tex">v_r</span>。</li>
+    <li>各层 AdamW 的 <span class="tex">\epsilon</span> 乘上 <span class="tex">L_0/L</span>；学习率不随 <span class="tex">R</span> 或 <span class="tex">L</span> 调整。</li>
+    <li>基础学习率在小形状上调一次，直接用到更大的形状上。最后这一步我们只在语言预训练上验证过。</li>
+  </ol>
+</article>
+
+<!-- ===================================================================== 7 -->
+<article class="col">
+  <h2 id="alpha"><span lang="en">Why divide by L and not √L</span><span lang="zh">为什么除以&nbsp;L 而不是&nbsp;√L</span></h2>
+  <p lang="en">The one place Loo-P departs from <a class="ref" href="#ref-loopmup">Loop-μP</a> on the global scale is the exponent on Core depth. Loop-μP divides the residual by <span class="tex">\sqrt{L}</span>, the <a class="ref" href="#ref-depthmup">Depth-μP</a> rule. We divide by <span class="tex">L</span>, the choice <a class="ref" href="#ref-completep">CompleteP</a> makes for non-looped depth. Along the loop axis both recipes divide by <span class="tex">R</span>.</p>
+  <p lang="zh">在全局缩放上，Loo-P 和 <a class="ref" href="#ref-loopmup">Loop-μP</a> 只有一处不同：Core 深度上的指数。Loop-μP 把残差除以 <span class="tex">\sqrt{L}</span>，这是 <a class="ref" href="#ref-depthmup">Depth-μP</a> 的规则；我们除以 <span class="tex">L</span>，这是 <a class="ref" href="#ref-completep">CompleteP</a> 在非循环深度上的选择。在循环这个轴上，两种方案都除以 <span class="tex">R</span>。</p>
+  <p lang="en">A scalar toy shows what the exponent controls. Take a Core of <span class="tex">L</span> blocks visited <span class="tex">R</span> times, where each block multiplies its input by <span class="tex">1 + (ab-1)/(RL^{\alpha})</span>. Both weights, <span class="tex">a</span> and <span class="tex">b</span>, start at 1, so the model starts as the identity. One Adam step with learning rate <span class="tex">\eta L^{\alpha-1}</span> moves each weight by <span class="tex">\delta = \eta L^{\alpha-1}</span>, and <span class="tex">ab - 1</span> becomes <span class="tex">2\delta + \delta^2</span>.</p>
+  <p lang="zh">一个标量玩具模型可以说明这个指数管的是什么。设 Core 有 <span class="tex">L</span> 层、被访问 <span class="tex">R</span> 次，每层把输入乘上 <span class="tex">1 + (ab-1)/(RL^{\alpha})</span>。两个权重 <span class="tex">a</span> 和 <span class="tex">b</span> 都从 1 出发，所以模型一开始是恒等映射。用学习率 <span class="tex">\eta L^{\alpha-1}</span> 走一步 Adam，每个权重移动 <span class="tex">\delta = \eta L^{\alpha-1}</span>，<span class="tex">ab - 1</span> 变成 <span class="tex">2\delta + \delta^2</span>。</p>
+  <p lang="en">The <span class="tex">\delta^2</span> term is the interaction between the two weights inside one block. We compare the full output with one that drops only that term, and take the log-ratio <span class="tex">D</span> of the two:</p>
+  <p lang="zh"><span class="tex">\delta^2</span> 这一项是同一层里两个权重之间的相互作用。我们把完整的输出和只去掉这一项之后的输出相比，取两者的对数比 <span class="tex">D</span>：</p>
+  <div class="eqrow"><div class="tex display">D = N \log\!\left(1 + \frac{\eta^2 L^{\alpha-1}}{N + 2\eta}\right),</div><div class="tex display">N = RL</div></div>
+  <p lang="en">For large <span class="tex">L</span>, <span class="tex">D/\eta^2</span> behaves like <span class="tex">L^{\alpha-1}</span>. With <span class="tex">\alpha = \tfrac12</span> it decays to zero as the Core deepens. With <span class="tex">\alpha = 1</span> it stays at 1.</p>
+  <p lang="zh"><span class="tex">L</span> 很大时，<span class="tex">D/\eta^2</span> 大致按 <span class="tex">L^{\alpha-1}</span> 变化。<span class="tex">\alpha = \tfrac12</span> 时，它随着 Core 变深衰减到零；<span class="tex">\alpha = 1</span> 时，它保持在 1。</p>
+</article>
+
+<figure class="wide" id="figure-alpha">
+  <p class="fig-title"><span lang="en">With 1/√L, the within-block interaction fades as the Core deepens; with 1/L it stays</span><span lang="zh">用&nbsp;1/√L，<wbr>层内<wbr>相互作用<wbr>随&nbsp;Core 变深<wbr>而消失；<wbr>用&nbsp;1/L，<wbr>它保留下来</span></p>
+  <p class="fig-sub"><span lang="en">D/η² against Core depth L in the scalar toy, after one Adam step. Both axes are logarithmic.</span><span lang="zh">标量玩具模型走一步 Adam 之后，D/η² 随 Core 深度 L 的变化。两个坐标轴都是对数刻度。</span></p>
+  <div class="controls">
+    <span class="group-label" id="alpha-R-label"><span lang="en">Core visits</span><span lang="zh">Core 访问次数</span></span>
+    <div class="seg" id="alpha-R" role="group" aria-labelledby="alpha-R-label">
+      <button type="button" data-v="1" aria-pressed="false">R = 1</button>
+      <button type="button" data-v="4" aria-pressed="true">R = 4</button>
+      <button type="button" data-v="8" aria-pressed="false">R = 8</button>
+    </div>
+    <span class="group-label" id="alpha-eta-label"><span lang="en">Base learning rate</span><span lang="zh">基础学习率</span></span>
+    <div class="seg" id="alpha-eta" role="group" aria-labelledby="alpha-eta-label">
+      <button type="button" data-v="0.05" aria-pressed="false">η = 0.05</button>
+      <button type="button" data-v="0.1" aria-pressed="true">η = 0.1</button>
+      <button type="button" data-v="0.2" aria-pressed="false">η = 0.2</button>
+    </div>
+  </div>
+  <div class="legend">
+    <span class="k-loop"><i class="sw"></i><span class="k-ink"><span lang="en">α&nbsp;=&nbsp;1, residual / L (the exponent Loo-P uses)</span><span lang="zh">α&nbsp;=&nbsp;1，残差 / L（Loo-P 用的指数）</span></span></span>
+    <span class="k-naive"><i class="sw"></i><span class="k-ink"><span lang="en">α = ½, residual / √L (the exponent Loop-μP uses)</span><span lang="zh">α = ½，残差 / √L（Loop-μP 用的指数）</span></span></span>
+  </div>
+  <div class="scroll"><div class="chart" id="chart-alpha"></div></div>
+  <div class="readout" id="read-alpha" aria-live="polite"></div>
+  <noscript><div class="plot"><a href="assets/fig/pdf/alpha-depth-main.pdf" type="application/pdf" title="PDF" style="display:block;min-width:0"><img src="assets/fig/alpha-depth-main.svg" width="1600" height="605" alt="D over eta squared against Core depth L for alpha = 0.5 and alpha = 1, for R = 1, 4 and 8, at eta = 0.1. The alpha = 0.5 curves fall toward zero; the alpha = 1 curves approach 1."></a></div></noscript>
+  <figcaption><span lang="en">Curves are drawn from the closed form above, at the paper's grid points L&nbsp;=&nbsp;1, 2, 4, …, 1024. The paper also checks every point numerically with an explicit unrolled model. D/η² = 1 means an output ratio of exp(η²), not a unit gain in performance.</span><span lang="zh">曲线由上面的闭式在论文的网格点 L&nbsp;=&nbsp;1, 2, 4, …, 1024 上画出；论文另外用显式展开的模型对每个点做了数值验证。D/η² = 1 表示输出之比为 exp(η²)，并不是性能提升了一个单位。</span></figcaption>
+</figure>
+
+<article class="col">
+  <p lang="en">This is an illustration of one mechanism, not evidence about Transformers. It concerns the interaction between parameters inside a block after a single update. It says nothing about whole-network linearity, multi-step optimization, or cross-entropy.</p>
+  <p lang="zh">这只是对一种机制的示意，不是关于 Transformer 的证据。它讲的是单步更新之后同一层内参数之间的相互作用，对整个网络是否线性、多步优化的好坏、交叉熵的高低都没有说明。</p>
+  <p lang="en">The empirical case for <span class="tex">1/L</span> is the <a href="#transfer">depth sweep above</a>: with it, one learning rate stays the best tested value from <span class="tex">L=2</span> to <span class="tex">L=12</span>, and the loss is below our Loop-μP reproduction in all six shapes.</p>
+  <p lang="zh"><span class="tex">1/L</span> 的实证依据是<a href="#transfer">前面的深度扫描</a>：用它之后，从 <span class="tex">L=2</span> 到 <span class="tex">L=12</span>，测试过的最优学习率始终是同一个，而且六种形状上的损失都低于我们复现的 Loop-μP。</p>
+</article>
+
+<!-- ===================================================================== closing -->
+<article class="col">
+  <h2 id="open"><span lang="en">Open questions</span><span lang="zh">还没回答的<wbr>问题</span></h2>
+  <ul class="findings" lang="en">
+    <li><strong>Scale.</strong> Every model here is below a billion parameters. Whether one learning rate keeps transferring, and whether the vision results hold, further up the scaling ladder is untested.</li>
+    <li><strong>A unified backbone.</strong> The four tasks use four different architectures, so task and architecture are confounded in the cross-task comparison. A more unified backbone would be the cleaner test.</li>
+    <li><strong>Where language looping pays.</strong> Our language result is standard next-token pretraining. Looping may do comparatively better on multi-step reasoning, in post-training, or when compute is scaled at test time. We did not test any of these.</li>
+  </ul>
+  <ul class="findings" lang="zh">
+    <li><strong>规模。</strong>这里所有模型都在十亿参数以下。再往上走，一个学习率还能不能迁移、视觉上的结果还成不成立，都没有验证过。</li>
+    <li><strong>统一的主干网络。</strong>四个任务用的是四种不同的架构，所以跨任务比较里任务和架构是混在一起的。换成更统一的主干网络才是更干净的检验。</li>
+    <li><strong>语言上循环在哪里划算。</strong>我们的语言结果是标准的下一 token 预训练。在多步推理、后训练，或者测试时加算力的场景里，循环可能相对更有优势。这几种我们都没有测。</li>
+  </ul>
+
+  <h2 id="related"><span lang="en">Related work</span><span lang="zh">相关工作</span></h2>
+  <p lang="en"><strong>Looped language models.</strong> <a class="ref" href="#ref-act">Adaptive Computation Time</a> introduced learned halting for recurrent networks; <a class="ref" href="#ref-ut">Universal Transformers</a> and <a class="ref" href="#ref-albert">ALBERT</a> then shared weights across Transformer depth. Recent work scales looping up: <a class="ref" href="#ref-huginn">Huginn</a> pretrains a Prelude–Core–Coda model with variable test-time compute, <a class="ref" href="#ref-mor">Mixture-of-Recursions</a> routes tokens to different recursion depths, and <a class="ref" href="#ref-ouro">Ouro</a> combines large-scale looped pretraining with learned depth allocation. <a class="ref" href="#ref-huang">Huang et al.</a> separate the effects of recurrence placement, input injection and recurrent-state design, with evidence for sandwich layouts.</p>
+  <p lang="zh"><strong>循环语言模型。</strong><a class="ref" href="#ref-act">Adaptive Computation Time</a> 为 RNN 引入了可学习的停止机制；之后 <a class="ref" href="#ref-ut">Universal Transformers</a> 和 <a class="ref" href="#ref-albert">ALBERT</a> 在 Transformer 的深度方向上共享权重。近期的工作把循环做大：<a class="ref" href="#ref-huginn">Huginn</a> 预训练了 Prelude–Core–Coda 结构的模型，推理时算力可变；<a class="ref" href="#ref-mor">Mixture-of-Recursions</a> 让不同 token 走不同的递归深度；<a class="ref" href="#ref-ouro">Ouro</a> 把大规模循环预训练和学习到的深度分配结合起来。<a class="ref" href="#ref-huang">Huang 等人</a>把循环位置、输入注入和循环状态设计的影响分开研究，给出了支持 sandwich 结构的证据。</p>
+  <p lang="en">Beating non-looped language models at matched compute remains hard (<a class="ref" href="#ref-schwethelm">Schwethelm et al.</a>; <a class="ref" href="#ref-saunshi">Saunshi et al.</a>), and reported gains depend on the task and on carefully designed architectures or training recipes (<a class="ref" href="#ref-rins">RINS</a>; <a class="ref" href="#ref-smelt">SMELT</a>). Our language numbers are consistent with that.</p>
+  <p lang="zh">在同等算力下胜过非循环语言模型仍然很难（<a class="ref" href="#ref-schwethelm">Schwethelm 等</a>；<a class="ref" href="#ref-saunshi">Saunshi 等</a>），已报告的收益取决于任务，也取决于精心设计的架构或训练方案（<a class="ref" href="#ref-rins">RINS</a>；<a class="ref" href="#ref-smelt">SMELT</a>）。我们的语言结果与此一致。</p>
+  <p lang="en"><strong>Looping in vision.</strong> <a class="ref" href="#ref-hrm">HRM</a>, <a class="ref" href="#ref-trm">TRM</a> and <a class="ref" href="#ref-loopvit">LoopViT</a> study recurrence on puzzles and ARC. For image generation, <a class="ref" href="#ref-elt">ELT</a> uses intra-loop self-distillation to support several inference depths, <a class="ref" href="#ref-loopeddit">Looped-DiT</a> adds intermediate-loop supervision, <a class="ref" href="#ref-lift">LiFT</a> supervises a continuous depth trajectory, and <a class="ref" href="#ref-dooop">Dooop</a> distills a pretrained non-looped diffusion Transformer into a looped one. We add 3D reconstruction and compare the sharing trade-off with language under task-specific compute matching.</p>
+  <p lang="zh"><strong>视觉里的循环。</strong><a class="ref" href="#ref-hrm">HRM</a>、<a class="ref" href="#ref-trm">TRM</a> 和 <a class="ref" href="#ref-loopvit">LoopViT</a> 在谜题和 ARC 上研究循环计算。在图像生成上，<a class="ref" href="#ref-elt">ELT</a> 用循环内自蒸馏来支持多种推理深度，<a class="ref" href="#ref-loopeddit">Looped-DiT</a> 加入了中间循环的监督，<a class="ref" href="#ref-lift">LiFT</a> 监督一条连续的深度轨迹，<a class="ref" href="#ref-dooop">Dooop</a> 则把预训练好的非循环扩散 Transformer 蒸馏成循环模型。我们加入了 3D 重建，并在各任务各自匹配算力的条件下，把参数共享的取舍和语言上的情况做了对比。</p>
+  <p lang="en"><strong>Hyperparameter transfer.</strong> <a class="ref" href="#ref-mup">μP</a> showed that a suitable parameterization keeps good hyperparameters stable as width grows, and <a class="ref" href="#ref-depthmup">Depth-μP</a> extended the question to residual depth. <a class="ref" href="#ref-completep">CompleteP</a> argued that transfer alone is not enough: each block should also keep learning nonlinear features, which motivates its inverse-depth residual scaling. <a class="ref" href="#ref-loopmup">Loop-μP</a> analyses weight-tied recurrence and pairs <span class="tex">1/R</span> loop scaling with <span class="tex">1/\sqrt{L}</span> depth scaling. Loo-P keeps the <span class="tex">1/R</span> rule, takes <span class="tex">1/L</span> from CompleteP, and adds the normalized module-wise and visit-wise allocation.</p>
+  <p lang="zh"><strong>超参数迁移。</strong><a class="ref" href="#ref-mup">μP</a> 表明，合适的参数化能让好的超参数在宽度增大时保持稳定；<a class="ref" href="#ref-depthmup">Depth-μP</a> 把这个问题推广到残差深度。<a class="ref" href="#ref-completep">CompleteP</a> 指出只有迁移还不够：每一层还应该保持非线性的特征学习，这就是它采用反比于深度的残差缩放的理由。<a class="ref" href="#ref-loopmup">Loop-μP</a> 分析了权重共享的循环，把 <span class="tex">1/R</span> 的循环缩放和 <span class="tex">1/\sqrt{L}</span> 的深度缩放配在一起。Loo-P 保留 <span class="tex">1/R</span> 规则，从 CompleteP 取来 <span class="tex">1/L</span>，再加上按模块和按访问的归一化分配。</p>
+
+  <h2 id="acks"><span lang="en">Acknowledgements</span><span lang="zh">致谢</span></h2>
+  <p lang="en">We thank Matthew Fisher and Kalyan Sunkavalli for supporting compute resources. We thank Qitao Zhao for his help with E-RayZer training and data processing. We thank Nanxuan (Cherry) Zhao, Hao Tan, Yao-Chih Lee, Michael Fischer, Sam Sartor and Nathan Carr for helpful discussions.</p>
+  <p lang="zh">感谢 Matthew Fisher 和 Kalyan Sunkavalli 提供计算资源支持；感谢 Qitao Zhao 在 E-RayZer 训练和数据处理上的帮助；感谢 Nanxuan (Cherry) Zhao、Hao Tan、Yao-Chih Lee、Michael Fischer、Sam Sartor 和 Nathan Carr 的有益讨论。</p>
+
+  <h2 id="refs"><span lang="en">References</span><span lang="zh">参考文献</span></h2>
+  <ol class="refs">
+    <li id="ref-huginn">Geiping et al. <a href="https://arxiv.org/abs/2502.05171">Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach</a>. arXiv:2502.05171, 2025.</li>
+    <li id="ref-climb">Diao et al. <a href="https://arxiv.org/abs/2504.13161">Nemotron-CLIMB: CLustering-based Iterative Data Mixture Bootstrapping for Language Model Pre-training</a>. arXiv:2504.13161, 2025.</li>
+    <li id="ref-loopmup">Wang, Li, Zhu, Zhang, Huang, Yan, Li. <a href="https://arxiv.org/abs/2606.18524">Loop-μP: Residual Scaling and Hyperparameter Transfer in Looped Transformers</a>. arXiv:2606.18524, 2026.</li>
+    <li id="ref-erayzer">Zhao et al. E-RayZer: Self-supervised 3D Reconstruction as Spatial Visual Pre-training. CVPR 2026.</li>
+    <li id="ref-minit2i">Wang, Zhao, Lu, Zhou, Ma, He. <a href="https://peppaking8.github.io/minit2i/">MiniT2I: A Minimalist Baseline for Text-to-Image Generation</a>. Blog post, 2026.</li>
+    <li id="ref-pixeldit">Yu, Xiong, Nie, Sheng, Liu, Luo. PixelDiT: Pixel Diffusion Transformers for Image Generation. CVPR 2026.</li>
+    <li id="ref-dl3dv">Ling et al. DL3DV-10K: A Large-Scale Scene Dataset for Deep Learning-based 3D Vision. CVPR 2024.</li>
+    <li id="ref-cc12m">Changpinyo, Sharma, Ding, Soricut. <a href="https://openaccess.thecvf.com/content/CVPR2021/html/Changpinyo_Conceptual_12M_Pushing_Web-Scale_Image-Text_Pre-Training_To_Recognize_Long-Tail_Visual_CVPR_2021_paper.html">Conceptual 12M: Pushing Web-Scale Image-Text Pre-Training To Recognize Long-Tail Visual Concepts</a>. CVPR 2021.</li>
+    <li id="ref-geneval">Ghosh, Hajishirzi, Schmidt. <a href="https://arxiv.org/abs/2310.11513">GenEval: An Object-Focused Framework for Evaluating Text-to-Image Alignment</a>. NeurIPS 2023.</li>
+    <li id="ref-dpg">Hu et al. <a href="https://arxiv.org/abs/2403.05135">ELLA: Equip Diffusion Models with LLM for Enhanced Semantic Alignment</a>. arXiv:2403.05135, 2024.</li>
+    <li id="ref-depthmup">Yang, Yu, Zhu, Hayou. Tensor Programs VI: Feature Learning in Infinite Depth Neural Networks. ICLR 2024.</li>
+    <li id="ref-completep">Dey et al. <a href="https://arxiv.org/abs/2505.01618">Don't Be Lazy: CompleteP Enables Compute-Efficient Deep Transformers</a>. arXiv:2505.01618, 2025.</li>
+    <li id="ref-act">Graves. <a href="https://arxiv.org/abs/1603.08983">Adaptive Computation Time for Recurrent Neural Networks</a>. arXiv:1603.08983, 2016.</li>
+    <li id="ref-ut">Dehghani, Gouws, Vinyals, Uszkoreit, Kaiser. <a href="https://arxiv.org/abs/1807.03819">Universal Transformers</a>. arXiv:1807.03819, 2018.</li>
+    <li id="ref-albert">Lan et al. <a href="https://arxiv.org/abs/1909.11942">ALBERT: A Lite BERT for Self-supervised Learning of Language Representations</a>. arXiv:1909.11942, 2019.</li>
+    <li id="ref-mor">Bae et al. <a href="https://arxiv.org/abs/2507.10524">Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation</a>. arXiv:2507.10524, 2025.</li>
+    <li id="ref-ouro">Zhu et al. <a href="https://arxiv.org/abs/2510.25741">Scaling Latent Reasoning via Looped Language Models</a>. arXiv:2510.25741, 2025.</li>
+    <li id="ref-huang">Huang et al. <a href="https://arxiv.org/abs/2610.23036">Towards Looped Models Done Right, Part I: Topology, Input Injection, Recurrent-State Design</a>. arXiv:2610.23036, 2026.</li>
+    <li id="ref-schwethelm">Schwethelm, Rueckert, Kaissis. <a href="https://arxiv.org/abs/2604.21106">How Much Is One Recurrence Worth? Iso-Depth Scaling Laws for Looped Language Models</a>. NeurIPS 2026.</li>
+    <li id="ref-saunshi">Saunshi, Dikkala, Li, Kumar, Reddi. <a href="https://arxiv.org/abs/2502.17416">Reasoning with Latent Thoughts: On the Power of Looped Transformers</a>. ICLR 2025.</li>
+    <li id="ref-rins">Alabdulmohsin, Zhai. <a href="https://proceedings.neurips.cc/paper_files/paper/2025/hash/9cf64a372841aee60c059923e3289048-Abstract-Conference.html">Recursive Inference Scaling: A Winning Path to Scalable Inference in Language and Multimodal Systems</a>. NeurIPS 2025.</li>
+    <li id="ref-smelt">Wang et al. <a href="https://arxiv.org/abs/2609.01343">SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers</a>. arXiv:2609.01343, 2026.</li>
+    <li id="ref-hrm">Wang et al. <a href="https://arxiv.org/abs/2506.21734">Hierarchical Reasoning Model</a>. arXiv:2506.21734, 2025.</li>
+    <li id="ref-trm">Jolicoeur-Martineau. <a href="https://arxiv.org/abs/2510.04871">Less is More: Recursive Reasoning with Tiny Networks</a>. arXiv:2510.04871, 2025.</li>
+    <li id="ref-loopvit">Shu et al. <a href="https://arxiv.org/abs/2602.02156">LoopViT: Scaling Visual ARC with Looped Transformers</a>. arXiv:2602.02156, 2026.</li>
+    <li id="ref-elt">Goyal et al. <a href="https://arxiv.org/abs/2604.09168">ELT: Elastic Looped Transformers for Visual Generation</a>. arXiv:2604.09168, 2026.</li>
+    <li id="ref-loopeddit">Chng et al. <a href="https://arxiv.org/abs/2609.40305">Looped Diffusion Transformer</a>. arXiv:2609.40305, 2026.</li>
+    <li id="ref-lift">Derakhshani, Curvo, Burghouts, van de Meent, Snoek. <a href="https://arxiv.org/abs/2610.05538">LiFT: Loop Flow Transformers</a>. arXiv:2610.05538, 2026.</li>
+    <li id="ref-dooop">Wang, An. <a href="https://winterccc.github.io/dooop/assets/paper.pdf">Distill to Loop: Turning Pretrained Diffusion Transformers into Looped Models with Adjustable Depth</a>. 2026.</li>
+    <li id="ref-mup">Yang et al. <a href="https://arxiv.org/abs/2203.03466">Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer</a>. arXiv:2203.03466, 2022.</li>
+  </ol>
+
+  <h2 id="cite"><span lang="en">Citation</span><span lang="zh">引用</span></h2>
+  <div class="cite"><pre>@misc{xu2026loop,
+  title  = {Loo-P beyond Language: Scaling Looped Transformers with Structured Residuals},
+  author = {Xu, Yiran and Luo, Yawen and Jiang, Hanwen and Ge, Chongjian and Cai, Zefan},
+  year   = {2026}
+}</pre></div>
+
+  <footer>
+    <span lang="en">Interactive charts are redrawn from the paper's data; static plots and image comparisons are the paper's own figures.</span><span lang="zh">交互图表按论文数据重绘；静态图和图像对比是论文原图。</span>
+  </footer>
+</article>
+
+</div><!-- /.shell -->
+</main>
+<div class="tip" id="tip" role="tooltip" aria-hidden="true"></div>
+</body>
+</html>
