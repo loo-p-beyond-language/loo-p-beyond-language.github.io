@@ -1,0 +1,71 @@
+name: Import verified project site
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-site.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Import the reviewed static site and check its SHA-256 manifest
+        shell: python
+        run: |
+          from concurrent.futures import ThreadPoolExecutor
+          from hashlib import sha256
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from urllib.request import urlopen
+          import re
+
+          base = 'https://dit-scale-up.s3.us-west-2.amazonaws.com/yiranx/codex/loo-p-blog/2026-11-30-zefan-tldr/'
+          expected = 'c6a9c0de027b5b69667f98cfa8c1517ffb38fac405d8caab79a00cd1ac7fa7d7'
+          if Path('index.html').exists():
+              raise SystemExit('The repository already contains the website.')
+          def fetch(name):
+              with urlopen(base + name, timeout=120) as response:
+                  return response.read()
+          class Assets(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.names = set()
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if key not in ('src', 'href', 'poster') or not value:
+                          continue
+                      url = urlsplit(value)
+                      if url.scheme or url.netloc or not url.path:
+                          continue
+                      if url.path not in ('main.js', 'style.css') and not url.path.startswith('assets/'):
+                          raise ValueError(url.path)
+                      if '..' in Path(url.path).parts:
+                          raise ValueError(url.path)
+                      self.names.add(url.path)
+          assets = Assets()
+          html = fetch('index.html')
+          assets.feed(html.decode())
+          css = fetch('assets/katex/katex.min.css').decode()
+          fonts = re.findall(r'url\(["\x27]?(fonts/[\w.-]+\.woff2)', css)
+          names = sorted(assets.names | {'assets/katex/' + f for f in fonts} | {'assets/katex/LICENSE'})
+          with ThreadPoolExecutor(max_workers=6) as executor:
+              files = dict(zip(names, executor.map(fetch, names)))
+          files.update({'index.html': html, '.nojekyll': b''})
+          manifest = ''.join(sha256(files[n]).hexdigest() + '  ' + n + '\n' for n in sorted(files))
+          if sha256(manifest.encode()).hexdigest() != expected:
+              raise SystemExit('The files differ from the approved site.')
+          for name, data in files.items():
+              path = Path(name)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+          print(f'Verified and imported {len(files)} files.')
+      - name: Commit the standalone website to main
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- .nojekyll index.html main.js style.css assets
+          git commit -m 'Publish the Loo-P research blog'
+          git push origin HEAD:main
