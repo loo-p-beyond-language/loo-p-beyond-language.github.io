@@ -216,6 +216,12 @@ html[data-lang="zh"] .standfirst { font-size: 17.5px; line-height: 1.75; }
   background: var(--accent);
 }
 .tldr .findings { margin-bottom: 4px; }
+.task-results { margin-top: 8px; }
+.task-results details { margin: 0; }
+.task-results details + details { border-top: 1px solid var(--rule); }
+.task-results summary { padding: 9px 0; color: var(--ink2); font-weight: 400; }
+.task-results summary::marker { color: var(--accent); }
+.task-results p { margin: 0 0 12px 1.1em; }
 
 .takeaway {
   background: var(--panel);

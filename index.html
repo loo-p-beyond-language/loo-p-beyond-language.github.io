@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap"></noscript>
 <link rel="stylesheet" href="assets/katex/katex.min.css">
-<link rel="stylesheet" href="style.css?v=3e165b575c">
+<link rel="stylesheet" href="style.css?v=e8ce6c0c2a">
 <noscript><style>.controls, .readout, .topbar .tools, .js-only { display: none; }</style></noscript>
 <script defer src="assets/katex/katex.min.js"></script>
 <script defer src="main.js"></script>
@@ -74,11 +74,20 @@
     <li><strong>Loo-P: One base learning rate is the best value in all models we swept.</strong> Across all nine language-model configurations, the learning rate chosen on a small model remained the best we tested as we increased the number of passes, the depth of the shared block, or both. <strong>The recipe adds no learned parameters.</strong></li>
     <li><strong>In language, our Loo-P removes more than half of the naive loop's loss gap, not all of it.</strong> All three models ran 20 layers of computation. Validation loss fell from 2.614 with a naive loop to 2.568 with Loo-P, closing <strong>56% of the gap</strong> to the independent-layer model at 2.532. Would sharing layers carry the same cost in vision?</li>
     <li><strong>Across three vision tasks, looped models reached similar or lower training loss with 35–45% fewer parameters at matched compute.</strong> The downstream results show where that translated into better performance.
-      <ul class="findings">
-        <li><strong>3D reconstruction.</strong> Even the naive loop estimated camera poses more accurately and reconstructed unseen views more faithfully than the independent-layer model. Loo-P improved both a little further.</li>
-        <li><strong>Text-to-image generation.</strong> With 45% fewer denoiser parameters, Loo-P edged ahead on both prompt-following benchmarks after fine-tuning. The independent-layer model retained the better FID.</li>
-        <li><strong>Class-to-image generation.</strong> Training loss nearly matched the independent-layer baseline, but the looped model still had worse gFID at matched compute.</li>
-      </ul>
+      <div class="task-results">
+        <details>
+          <summary><strong>3D reconstruction</strong> · Better poses and novel views</summary>
+          <p>Even the naive loop estimated camera poses more accurately and reconstructed unseen views more faithfully than the independent-layer model. Loo-P improved both a little further.</p>
+        </details>
+        <details>
+          <summary><strong>Text-to-image generation</strong> · Better prompt following, higher FID</summary>
+          <p>With 45% fewer denoiser parameters, Loo-P edged ahead on both prompt-following benchmarks after fine-tuning. The independent-layer model retained the better FID.</p>
+        </details>
+        <details>
+          <summary><strong>Class-to-image generation</strong> · Similar training loss, higher gFID</summary>
+          <p>Training loss nearly matched the independent-layer baseline, but the looped model still had worse gFID at matched compute.</p>
+        </details>
+      </div>
     </li>
   </ul>
   <ul class="findings" lang="zh">
@@ -86,11 +95,20 @@
     <li><strong>在我们测试的所有模型配置中，同一个基础学习率都表现最好。</strong>在九种语言模型配置中，无论是增加循环次数、加深共享层，还是同时增加两者，小模型上选出的学习率始终是所测值中最好的。<strong>这套方法不增加任何可学习参数。</strong></li>
     <li><strong>在语言预训练上，Loo-P 追回了朴素循环一半以上的损失差距，但仍有差距。</strong>三个模型都执行了 20 层计算。验证损失从朴素循环的 2.614 降到 Loo-P 的 2.568，较独立层模型的 2.532 追回了<strong>原差距的 56%</strong>。到了视觉任务里，共享层也要付出同样的代价吗？</li>
     <li><strong>在三个视觉任务上，同等计算量下，循环模型以少 35–45% 的参数取得了相近或更低的训练损失。</strong>下游评测表明，这种优势在不同任务上有不同的表现。
-      <ul class="findings">
-        <li><strong>三维重建。</strong>朴素循环已经比独立层模型更准确地估计了相机姿态，也更逼真地重建了未见视角。Loo-P 在两项上都略有提升。</li>
-        <li><strong>文生图。</strong>Loo-P 的去噪器少用 45% 的参数，微调后在两项提示遵循评测上都略胜。独立层模型的 FID 仍然更好。</li>
-        <li><strong>类别条件生图。</strong>循环模型的训练损失接近独立层基线，但在同等计算量下，它的 gFID 仍然更差。</li>
-      </ul>
+      <div class="task-results">
+        <details>
+          <summary><strong>三维重建</strong> · 相机姿态更准，新视角重建更逼真</summary>
+          <p>朴素循环已经比独立层模型更准确地估计了相机姿态，也更逼真地重建了未见视角。Loo-P 在两项上都略有提升。</p>
+        </details>
+        <details>
+          <summary><strong>文生图</strong> · 微调后更符合提示，FID 较高</summary>
+          <p>Loo-P 的去噪器少用 45% 的参数，微调后在两项提示遵循评测上都略胜。独立层模型的 FID 仍然更好。</p>
+        </details>
+        <details>
+          <summary><strong>类别条件生图</strong> · 训练损失接近，gFID 较高</summary>
+          <p>循环模型的训练损失接近独立层基线，但在同等计算量下，它的 gFID 仍然更差。</p>
+        </details>
+      </div>
     </li>
   </ul>
 </div>
